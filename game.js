@@ -10,15 +10,24 @@ const recordBtn = document.getElementById("recordBtn");
 const playVoiceBtn = document.getElementById("playVoiceBtn");
 const voiceEffect = document.getElementById("voiceEffect");
 const recordStatus = document.getElementById("recordStatus");
-const startBtn = document.getElementById("startBtn");
+
+const createRoomBtn = document.getElementById("createRoomBtn");
+const joinRoomBtn = document.getElementById("joinRoomBtn");
+const roomCodeInput = document.getElementById("roomCodeInput");
+const mpStatus = document.getElementById("mpStatus");
+const soloBtn = document.getElementById("soloBtn");
+
+const roomBadge = document.getElementById("roomBadge");
+const restartBtn = document.getElementById("restartBtn");
 const backBtn = document.getElementById("backBtn");
+const shoveBtn = document.getElementById("shoveBtn");
 
 const canvas = document.getElementById("arenaCanvas");
 const ctx = canvas.getContext("2d");
 
-// --- PLAYER CUSTOMIZATION DATA ---
-let playerAvatarImg = null;
-let recordedAudioUrl = null;
+// --- PLAYER CUSTOMIZATION ---
+let myAvatarData = null; // Base64 string shared over PeerJS
+let myAudioData = null;  // Base64 string shared over PeerJS
 let mediaRecorder = null;
 let audioChunks = [];
 
@@ -32,7 +41,7 @@ function drawDefaultAvatar() {
 }
 drawDefaultAvatar();
 
-// --- 1. FACE UPLOAD & AUTO-CROP ---
+// 1. FACE UPLOAD & AUTO-CROP
 faceUpload.addEventListener("change", (e) => {
   const file = e.target.files[0];
   if (!file) return;
@@ -47,16 +56,14 @@ faceUpload.addEventListener("change", (e) => {
 
       previewCtx.clearRect(0, 0, 110, 110);
       previewCtx.drawImage(img, sx, sy, size, size, 0, 0, 110, 110);
-
-      playerAvatarImg = new Image();
-      playerAvatarImg.src = avatarPreview.toDataURL("image/jpeg", 0.8);
+      myAvatarData = avatarPreview.toDataURL("image/jpeg", 0.65);
     };
     img.src = event.target.result;
   };
   reader.readAsDataURL(file);
 });
 
-// --- 2. 2-SECOND VOICE RECORDER ---
+// 2. 2-SECOND VOICE RECORDER
 recordBtn.addEventListener("click", async () => {
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -66,11 +73,15 @@ recordBtn.addEventListener("click", async () => {
     mediaRecorder.ondataavailable = (e) => audioChunks.push(e.data);
     mediaRecorder.onstop = () => {
       const blob = new Blob(audioChunks, { type: "audio/webm" });
-      recordedAudioUrl = URL.createObjectURL(blob);
-      playVoiceBtn.disabled = false;
-      recordBtn.disabled = false;
-      recordBtn.textContent = "🎙️ Re-record (2s)";
-      recordStatus.textContent = "✅ Out sound ready!";
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        myAudioData = reader.result;
+        playVoiceBtn.disabled = false;
+        recordBtn.disabled = false;
+        recordBtn.textContent = "🎙️ Re-record (2s)";
+        recordStatus.textContent = "✅ Out sound ready!";
+      };
+      reader.readAsDataURL(blob);
       stream.getTracks().forEach((t) => t.stop());
     };
 
@@ -87,117 +98,420 @@ recordBtn.addEventListener("click", async () => {
   }
 });
 
-function playOutSound() {
-  if (!recordedAudioUrl) return;
-  const audio = new Audio(recordedAudioUrl);
-  audio.playbackRate = parseFloat(voiceEffect.value);
+function playSoundData(audioData, rate = 1) {
+  if (!audioData) return;
+  const audio = new Audio(audioData);
+  audio.playbackRate = parseFloat(rate) || 1;
   audio.preservesPitch = false;
-  audio.play();
+  audio.play().catch(() => {});
 }
 
-playVoiceBtn.addEventListener("click", playOutSound);
+playVoiceBtn.addEventListener("click", () => {
+  playSoundData(myAudioData, voiceEffect.value);
+});
 
-// --- 3. NEON ARENA, OBSTACLES & SHOVING ENGINE ---
+// --- MULTIPLAYER & WORLD STATE ---
+const WORLD_SIZE = 800;
+const CENTER = WORLD_SIZE / 2;
+const MAX_RING = 330;
+const COLORS = ["#00f3ff", "#ff9900", "#a855f7", "#22c55e", "#facc15", "#ff2a85"];
+
+let mode = "solo"; // "solo", "host", or "client"
+let peer = null;
+let connections = {}; // Host stores connected clients here
+let hostConn = null;  // Client stores connection to host here
+let myId = "local";
+
+// Cached faces & voices for all players in the room
+let profiles = {};    // id -> { name, avatarData, audioData, voiceRate }
+let avatarImages = {}; // id -> Image object
+
+// Game state (fixed 800x800 world so phones & laptops match)
+let state = {
+  players: {},
+  sawblades: [],
+  ringRadius: MAX_RING,
+  laserAngle: 0,
+  frameCount: 0,
+  banner: "",
+};
+
+let remoteInputs = {}; // Host stores each client's latest input
 let keys = {};
+let pendingDash = false;
+let touchTarget = null;
 let animationId = null;
-let maxRingRadius = 260;
-let ringRadius = 260;
 
-let players = [];
-let sawblades = [];
-let laserAngle = 0;
-let frameCount = 0;
-let roundBanner = "";
+// Screen scaling helpers
+let viewScale = 1;
+let viewOffsetX = 0;
+let viewOffsetY = 0;
 
 function resizeCanvas() {
   canvas.width = window.innerWidth;
   canvas.height = window.innerHeight;
-  maxRingRadius = Math.min(canvas.width, canvas.height) * 0.4;
+  viewScale = Math.min(canvas.width, canvas.height) / WORLD_SIZE;
+  viewOffsetX = (canvas.width - WORLD_SIZE * viewScale) / 2;
+  viewOffsetY = (canvas.height - WORLD_SIZE * viewScale) / 2;
 }
 window.addEventListener("resize", resizeCanvas);
 
+// --- INPUT HANDLING (KEYBOARD + TOUCH) ---
 window.addEventListener("keydown", (e) => {
   keys[e.code] = true;
-
-  // Dash / Shove burst on SPACE
-  const me = players[0];
-  if (e.code === "Space" && me && me.alive && me.dashCooldown <= 0) {
-    const moveMag = Math.hypot(me.vx, me.vy);
-    const angle = moveMag > 0.2 ? Math.atan2(me.vy, me.vx) : 0;
-    me.vx += Math.cos(angle) * 14;
-    me.vy += Math.sin(angle) * 14;
-    me.dashCooldown = 45;
-    me.dashTimer = 14; // Extra shove power while dashing
-  }
-
-  // Quick restart on R
-  if (e.code === "KeyR" && !gameScreen.classList.contains("hidden")) {
+  if (e.code === "Space") pendingDash = true;
+  if (e.code === "KeyR" && !gameScreen.classList.contains("hidden") && mode !== "client") {
     resetRound();
   }
 });
 window.addEventListener("keyup", (e) => (keys[e.code] = false));
 
-function createEntity(name, x, y, color, isBot = false, emoji = "🤖") {
+shoveBtn.addEventListener("pointerdown", (e) => {
+  e.stopPropagation();
+  pendingDash = true;
+});
+
+canvas.addEventListener("pointerdown", (e) => updateTouch(e));
+canvas.addEventListener("pointermove", (e) => {
+  if (touchTarget) updateTouch(e);
+});
+window.addEventListener("pointerup", () => (touchTarget = null));
+
+function updateTouch(e) {
+  touchTarget = {
+    x: (e.clientX - viewOffsetX) / viewScale,
+    y: (e.clientY - viewOffsetY) / viewScale,
+  };
+}
+
+function getMyInput() {
+  let ix = 0;
+  let iy = 0;
+
+  if (keys["ArrowUp"] || keys["KeyW"]) iy -= 1;
+  if (keys["ArrowDown"] || keys["KeyS"]) iy += 1;
+  if (keys["ArrowLeft"] || keys["KeyA"]) ix -= 1;
+  if (keys["ArrowRight"] || keys["KeyD"]) ix += 1;
+
+  // Touch steering toward finger
+  const me = state.players[myId];
+  if (touchTarget && me && me.alive) {
+    const dx = touchTarget.x - me.x;
+    const dy = touchTarget.y - me.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist > 12) {
+      ix = dx / dist;
+      iy = dy / dist;
+    }
+  }
+
+  const dash = pendingDash;
+  pendingDash = false;
+  return { ix, iy, dash };
+}
+
+// --- PROFILE & MEDIA SYNC ---
+function getMyProfile() {
   return {
+    name: nicknameInput.value.trim() || "Player",
+    avatarData: myAvatarData,
+    audioData: myAudioData,
+    voiceRate: parseFloat(voiceEffect.value) || 1,
+  };
+}
+
+function saveProfile(id, prof) {
+  profiles[id] = prof;
+  if (prof.avatarData) {
+    const img = new Image();
+    img.src = prof.avatarData;
+    avatarImages[id] = img;
+  } else {
+    delete avatarImages[id];
+  }
+}
+
+function broadcast(msg) {
+  Object.values(connections).forEach((conn) => {
+    if (conn.open) conn.send(msg);
+  });
+}
+
+// --- PEERJS ROOM CREATION & JOINING ---
+function generateCode() {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  let code = "";
+  for (let i = 0; i < 4; i++) {
+    code += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return code;
+}
+
+createRoomBtn.addEventListener("click", () => {
+  const code = generateCode();
+  mpStatus.textContent = "Creating room...";
+  mode = "host";
+
+  peer = new Peer("squad-chaos-" + code);
+  peer.on("open", (id) => {
+    myId = id;
+    profiles = {};
+    avatarImages = {};
+    connections = {};
+    saveProfile(myId, getMyProfile());
+
+    roomBadge.textContent = "CODE: " + code;
+    roomBadge.classList.remove("hidden");
+    restartBtn.classList.remove("hidden");
+    enterArena();
+    resetRound();
+  });
+
+  peer.on("connection", (conn) => {
+    conn.on("data", (data) => {
+      if (data.type === "join") {
+        connections[conn.peer] = conn;
+        saveProfile(conn.peer, data.profile);
+        addPlayerToArena(conn.peer, data.profile.name, false);
+
+        // Send all players' faces & voices to everyone
+        broadcast({ type: "profiles", profiles });
+      } else if (data.type === "input") {
+        remoteInputs[conn.peer] = data.input;
+      }
+    });
+
+    conn.on("close", () => {
+      delete connections[conn.peer];
+      delete state.players[conn.peer];
+      delete remoteInputs[conn.peer];
+    });
+  });
+
+  peer.on("error", () => {
+    mpStatus.textContent = "❌ Connection error. Try again!";
+  });
+});
+
+joinRoomBtn.addEventListener("click", () => {
+  const code = roomCodeInput.value.trim().toUpperCase();
+  if (code.length !== 4) {
+    mpStatus.textContent = "Enter a 4-letter Room Code!";
+    return;
+  }
+
+  mpStatus.textContent = "Joining room " + code + "...";
+  mode = "client";
+
+  peer = new Peer();
+  peer.on("open", (id) => {
+    myId = id;
+    hostConn = peer.connect("squad-chaos-" + code);
+
+    hostConn.on("open", () => {
+      hostConn.send({ type: "join", profile: getMyProfile() });
+      roomBadge.textContent = "ROOM: " + code;
+      roomBadge.classList.remove("hidden");
+      restartBtn.classList.add("hidden");
+      enterArena();
+    });
+
+    hostConn.on("data", (data) => {
+      if (data.type === "profiles") {
+        Object.entries(data.profiles).forEach(([pid, prof]) => {
+          if (!profiles[pid]) saveProfile(pid, prof);
+        });
+      } else if (data.type === "state") {
+        state = data.state;
+      } else if (data.type === "eliminated") {
+        const prof = profiles[data.id];
+        if (prof && prof.audioData) {
+          playSoundData(prof.audioData, prof.voiceRate);
+        }
+      }
+    });
+
+    hostConn.on("close", () => {
+      alert("Host closed the room!");
+      leaveArena();
+    });
+  });
+
+  peer.on("error", () => {
+    mpStatus.textContent = "❌ Room not found. Check the code!";
+  });
+});
+
+soloBtn.addEventListener("click", () => {
+  mode = "solo";
+  myId = "local";
+  profiles = {};
+  avatarImages = {};
+  saveProfile(myId, getMyProfile());
+
+  roomBadge.classList.add("hidden");
+  restartBtn.classList.remove("hidden");
+  enterArena();
+  resetRound();
+});
+
+restartBtn.addEventListener("click", () => {
+  if (mode !== "client") resetRound();
+});
+
+// --- ARENA & PHYSICS ENGINE (RUNS ON HOST OR SOLO) ---
+function addPlayerToArena(id, name, isBot = false, emoji = "🤖") {
+  const count = Object.keys(state.players).length;
+  const angle = (count * Math.PI * 2) / 6;
+  state.players[id] = {
+    id,
     name,
-    x,
-    y,
+    x: CENTER + Math.cos(angle) * 140,
+    y: CENTER + Math.sin(angle) * 140,
     vx: 0,
     vy: 0,
-    radius: 26,
-    speed: isBot ? 0.45 : 0.72,
+    radius: 30,
+    speed: isBot ? 0.5 : 0.85,
     friction: 0.89,
     dashCooldown: 0,
     dashTimer: 0,
     alive: true,
     isBot,
-    color,
+    color: COLORS[count % COLORS.length],
     emoji,
   };
 }
 
 function resetRound() {
-  const cx = canvas.width / 2;
-  const cy = canvas.height / 2;
-  ringRadius = maxRingRadius;
-  sawblades = [];
-  laserAngle = 0;
-  frameCount = 0;
-  roundBanner = "";
+  state.ringRadius = MAX_RING;
+  state.sawblades = [];
+  state.laserAngle = 0;
+  state.frameCount = 0;
+  state.banner = "";
+  state.players = {};
 
-  const myName = nicknameInput.value.trim() || "You";
-  players = [
-    createEntity(myName, cx, cy - 80, "#00f3ff", false),
-    createEntity("Bot Rex", cx - 90, cy + 60, "#ff9900", true, "🦖"),
-    createEntity("Bot Nova", cx + 90, cy + 60, "#a855f7", true, "👾"),
-    createEntity("Bot Glitch", cx, cy + 110, "#22c55e", true, "🤡"),
-  ];
+  if (mode === "solo") {
+    addPlayerToArena(myId, profiles[myId].name, false);
+    addPlayerToArena("bot1", "Bot Rex", true, "🦖");
+    addPlayerToArena("bot2", "Bot Nova", true, "👾");
+    addPlayerToArena("bot3", "Bot Glitch", true, "🤡");
+  } else if (mode === "host") {
+    addPlayerToArena(myId, profiles[myId].name, false);
+    Object.keys(connections).forEach((pid) => {
+      const name = profiles[pid] ? profiles[pid].name : "Friend";
+      addPlayerToArena(pid, name, false);
+    });
+  }
 }
 
 function spawnSawblade() {
-  const cx = canvas.width / 2;
-  const cy = canvas.height / 2;
   const angle = Math.random() * Math.PI * 2;
-  const spawnDist = maxRingRadius + 40;
-  const speed = 3.2 + Math.random() * 2;
-
-  // Aim roughly toward the center
+  const dist = MAX_RING + 45;
+  const speed = 3.6 + Math.random() * 2.2;
   const targetAngle = angle + Math.PI + (Math.random() - 0.5) * 0.7;
-  sawblades.push({
-    x: cx + Math.cos(angle) * spawnDist,
-    y: cy + Math.sin(angle) * spawnDist,
+
+  state.sawblades.push({
+    x: CENTER + Math.cos(angle) * dist,
+    y: CENTER + Math.sin(angle) * dist,
     vx: Math.cos(targetAngle) * speed,
     vy: Math.sin(targetAngle) * speed,
-    radius: 16,
+    radius: 18,
     spin: 0,
   });
 }
 
-function handlePlayerCollisions() {
-  for (let i = 0; i < players.length; i++) {
-    for (let j = i + 1; j < players.length; j++) {
-      const a = players[i];
-      const b = players[j];
+function applyInput(p, input) {
+  if (!p || !p.alive || !input) return;
+  p.vx += input.ix * p.speed;
+  p.vy += input.iy * p.speed;
+
+  if (input.dash && p.dashCooldown <= 0) {
+    const mag = Math.hypot(p.vx, p.vy);
+    const angle = mag > 0.2 ? Math.atan2(p.vy, p.vx) : 0;
+    p.vx += Math.cos(angle) * 16;
+    p.vy += Math.sin(angle) * 16;
+    p.dashCooldown = 45;
+    p.dashTimer = 14;
+  }
+}
+
+function updateHostPhysics() {
+  state.frameCount++;
+  const playerList = Object.values(state.players);
+
+  // Shrink ring slowly
+  if (state.ringRadius > 120) state.ringRadius -= 0.08;
+
+  // Spinning laser activates after 2 seconds
+  const laserActive = state.frameCount > 120;
+  state.laserAngle += 0.015 + Math.min(state.frameCount * 0.00001, 0.02);
+
+  // Spawn sawblades every 2.5 seconds
+  if (state.frameCount % 150 === 0) spawnSawblade();
+
+  // Apply Host's own input
+  applyInput(state.players[myId], getMyInput());
+
+  // Apply connected friends' inputs
+  Object.entries(remoteInputs).forEach(([pid, inp]) => {
+    applyInput(state.players[pid], inp);
+    inp.dash = false; // consume dash
+  });
+
+  // Update AI Bots (Solo Mode)
+  const me = state.players[myId];
+  playerList.forEach((p) => {
+    if (!p.isBot || !p.alive) return;
+    const distToCenter = Math.hypot(p.x - CENTER, p.y - CENTER);
+    if (distToCenter > state.ringRadius - 60) {
+      const a = Math.atan2(CENTER - p.y, CENTER - p.x);
+      p.vx += Math.cos(a) * p.speed;
+      p.vy += Math.sin(a) * p.speed;
+    } else if (me && me.alive) {
+      const a = Math.atan2(me.y - p.y, me.x - p.x);
+      p.vx += Math.cos(a) * p.speed * 0.65;
+      p.vy += Math.sin(a) * p.speed * 0.65;
+    }
+  });
+
+  // Move players, check laser & ring edge
+  playerList.forEach((p) => {
+    if (!p.alive) return;
+    p.vx *= p.friction;
+    p.vy *= p.friction;
+    p.x += p.vx;
+    p.y += p.vy;
+
+    if (p.dashCooldown > 0) p.dashCooldown--;
+    if (p.dashTimer > 0) p.dashTimer--;
+
+    // Spinning Laser hit
+    if (laserActive) {
+      const lx = Math.cos(state.laserAngle);
+      const ly = Math.sin(state.laserAngle);
+      const proj = Math.max(0, Math.min(state.ringRadius, (p.x - CENTER) * lx + (p.y - CENTER) * ly));
+      const dist = Math.hypot(p.x - (CENTER + lx * proj), p.y - (CENTER + ly * proj));
+      if (dist < p.radius + 7) {
+        p.vx += -ly * 12;
+        p.vy += lx * 12;
+      }
+    }
+
+    // Knocked off the Neon Ring!
+    if (Math.hypot(p.x - CENTER, p.y - CENTER) > state.ringRadius) {
+      p.alive = false;
+      // Play their custom voice locally AND tell all friends to play it!
+      const prof = profiles[p.id];
+      if (prof && prof.audioData) playSoundData(prof.audioData, prof.voiceRate);
+      if (mode === "host") broadcast({ type: "eliminated", id: p.id });
+    }
+  });
+
+  // Player-to-Player Shoving Collisions
+  for (let i = 0; i < playerList.length; i++) {
+    for (let j = i + 1; j < playerList.length; j++) {
+      const a = playerList[i];
+      const b = playerList[j];
       if (!a.alive || !b.alive) continue;
 
       const dx = b.x - a.x;
@@ -208,18 +522,14 @@ function handlePlayerCollisions() {
       if (dist < minDist && dist > 0) {
         const nx = dx / dist;
         const ny = dy / dist;
-
-        // Push apart so they don't overlap
         const overlap = (minDist - dist) / 2;
         a.x -= nx * overlap;
         a.y -= ny * overlap;
         b.x += nx * overlap;
         b.y += ny * overlap;
 
-        // Calculate shove power (dashing gives a massive knockback!)
-        const aForce = a.dashTimer > 0 ? 15 : 5;
-        const bForce = b.dashTimer > 0 ? 15 : 5;
-
+        const aForce = a.dashTimer > 0 ? 17 : 5.5;
+        const bForce = b.dashTimer > 0 ? 17 : 5.5;
         b.vx += nx * aForce;
         b.vy += ny * aForce;
         a.vx -= nx * bForce;
@@ -227,159 +537,76 @@ function handlePlayerCollisions() {
       }
     }
   }
-}
-
-function updateGame() {
-  const cx = canvas.width / 2;
-  const cy = canvas.height / 2;
-  frameCount++;
-
-  // Slowly shrink the Neon Ring
-  if (ringRadius > 110) {
-    ringRadius -= 0.08;
-  }
-
-  // Rotate the Neon Laser (activates after 2 seconds)
-  const laserActive = frameCount > 120;
-  laserAngle += 0.015 + Math.min(frameCount * 0.00001, 0.02);
-
-  // Spawn flying sawblades every 2.5 seconds
-  if (frameCount % 150 === 0) {
-    spawnSawblade();
-  }
-
-  // Update human player controls
-  const me = players[0];
-  if (me && me.alive) {
-    if (keys["ArrowUp"] || keys["KeyW"]) me.vy -= me.speed;
-    if (keys["ArrowDown"] || keys["KeyS"]) me.vy += me.speed;
-    if (keys["ArrowLeft"] || keys["KeyA"]) me.vx -= me.speed;
-    if (keys["ArrowRight"] || keys["KeyD"]) me.vx += me.speed;
-  }
-
-  // Update AI Bots
-  for (let i = 1; i < players.length; i++) {
-    const bot = players[i];
-    if (!bot.alive) continue;
-
-    const distToCenter = Math.hypot(bot.x - cx, bot.y - cy);
-    if (distToCenter > ringRadius - 55) {
-      // Run back toward the center if close to the edge
-      const angle = Math.atan2(cy - bot.y, cx - bot.x);
-      bot.vx += Math.cos(angle) * bot.speed;
-      bot.vy += Math.sin(angle) * bot.speed;
-    } else if (me && me.alive) {
-      // Chase the player to try to shove them
-      const angle = Math.atan2(me.y - bot.y, me.x - bot.x);
-      bot.vx += Math.cos(angle) * (bot.speed * 0.65);
-      bot.vy += Math.sin(angle) * (bot.speed * 0.65);
-    }
-  }
-
-  // Move all players & check ring boundary + laser
-  players.forEach((p, idx) => {
-    if (!p.alive) return;
-
-    p.vx *= p.friction;
-    p.vy *= p.friction;
-    p.x += p.vx;
-    p.y += p.vy;
-
-    if (p.dashCooldown > 0) p.dashCooldown--;
-    if (p.dashTimer > 0) p.dashTimer--;
-
-    // Check Spinning Laser Hit
-    if (laserActive) {
-      const lx = Math.cos(laserAngle);
-      const ly = Math.sin(laserAngle);
-      const px = p.x - cx;
-      const py = p.y - cy;
-      const proj = Math.max(0, Math.min(ringRadius, px * lx + py * ly));
-      const closestX = cx + lx * proj;
-      const closestY = cy + ly * proj;
-      const distToLaser = Math.hypot(p.x - closestX, p.y - closestY);
-
-      if (distToLaser < p.radius + 6) {
-        // Knock player sideways in the direction the laser spins
-        p.vx += -ly * 11;
-        p.vy += lx * 11;
-      }
-    }
-
-    // Check if knocked off the Neon Ring
-    if (Math.hypot(p.x - cx, p.y - cy) > ringRadius) {
-      p.alive = false;
-      if (idx === 0) {
-        playOutSound();
-        roundBanner = "KNOCKED OUT! Press R to Restart";
-      }
-    }
-  });
-
-  // Shoving collisions between players
-  handlePlayerCollisions();
 
   // Update Sawblades
-  for (let i = sawblades.length - 1; i >= 0; i--) {
-    const s = sawblades[i];
+  for (let i = state.sawblades.length - 1; i >= 0; i--) {
+    const s = state.sawblades[i];
     s.x += s.vx;
     s.y += s.vy;
     s.spin += 0.25;
 
-    players.forEach((p) => {
+    playerList.forEach((p) => {
       if (!p.alive) return;
       const dx = p.x - s.x;
       const dy = p.y - s.y;
       const dist = Math.hypot(dx, dy);
       if (dist < p.radius + s.radius && dist > 0) {
-        p.vx += (dx / dist) * 14;
-        p.vy += (dy / dist) * 14;
+        p.vx += (dx / dist) * 15;
+        p.vy += (dy / dist) * 15;
       }
     });
 
-    // Remove sawblades far off screen
-    if (Math.hypot(s.x - cx, s.y - cy) > maxRingRadius + 120) {
-      sawblades.splice(i, 1);
+    if (Math.hypot(s.x - CENTER, s.y - CENTER) > MAX_RING + 140) {
+      state.sawblades.splice(i, 1);
     }
   }
 
-  // Check if you are the last one standing!
-  const alivePlayers = players.filter((p) => p.alive);
-  if (alivePlayers.length === 1 && alivePlayers[0] === players[0] && !roundBanner) {
-    roundBanner = "🏆 YOU WIN! Press R for Next Round";
+  // Check Winner
+  const alive = playerList.filter((p) => p.alive);
+  if (playerList.length > 1 && alive.length === 1 && !state.banner) {
+    state.banner = `🏆 ${alive[0].name} WINS!`;
+  } else if (alive.length === 0 && !state.banner) {
+    state.banner = "💀 EVERYONE OUT!";
+  }
+
+  // Broadcast state to friends every 2nd frame (~30fps)
+  if (mode === "host" && state.frameCount % 2 === 0) {
+    broadcast({ type: "state", state });
   }
 }
 
+// --- RENDERING ---
 function drawGame() {
   ctx.fillStyle = "#060814";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-  const cx = canvas.width / 2;
-  const cy = canvas.height / 2;
+  ctx.save();
+  ctx.translate(viewOffsetX, viewOffsetY);
+  ctx.scale(viewScale, viewScale);
 
-  // Draw Neon Cyber Ring
+  // Neon Cyber Ring
   ctx.save();
   ctx.beginPath();
-  ctx.arc(cx, cy, ringRadius, 0, Math.PI * 2);
+  ctx.arc(CENTER, CENTER, state.ringRadius, 0, Math.PI * 2);
   ctx.fillStyle = "#0f1535";
   ctx.fill();
-  ctx.lineWidth = 6;
+  ctx.lineWidth = 7;
   ctx.strokeStyle = "#00f3ff";
   ctx.shadowColor = "#00f3ff";
   ctx.shadowBlur = 25;
   ctx.stroke();
   ctx.restore();
 
-  // Draw Spinning Laser Beam
-  if (frameCount > 120) {
+  // Spinning Laser
+  if (state.frameCount > 120) {
     ctx.save();
     ctx.beginPath();
-    ctx.moveTo(cx, cy);
+    ctx.moveTo(CENTER, CENTER);
     ctx.lineTo(
-      cx + Math.cos(laserAngle) * ringRadius,
-      cy + Math.sin(laserAngle) * ringRadius
+      CENTER + Math.cos(state.laserAngle) * state.ringRadius,
+      CENTER + Math.sin(state.laserAngle) * state.ringRadius
     );
-    ctx.lineWidth = 7;
+    ctx.lineWidth = 8;
     ctx.strokeStyle = "#ff2a85";
     ctx.shadowColor = "#ff2a85";
     ctx.shadowBlur = 20;
@@ -389,12 +616,12 @@ function drawGame() {
 
   // Center emitter hub
   ctx.beginPath();
-  ctx.arc(cx, cy, 10, 0, Math.PI * 2);
+  ctx.arc(CENTER, CENTER, 12, 0, Math.PI * 2);
   ctx.fillStyle = "#ff2a85";
   ctx.fill();
 
-  // Draw Sawblades
-  sawblades.forEach((s) => {
+  // Sawblades
+  state.sawblades.forEach((s) => {
     ctx.save();
     ctx.translate(s.x, s.y);
     ctx.rotate(s.spin);
@@ -410,8 +637,9 @@ function drawGame() {
     ctx.restore();
   });
 
-  // Draw All Players
-  players.forEach((p, idx) => {
+  // Players
+  const playerList = Object.values(state.players);
+  playerList.forEach((p) => {
     if (!p.alive) return;
 
     ctx.save();
@@ -420,72 +648,84 @@ function drawGame() {
     ctx.closePath();
     ctx.clip();
 
-    if (idx === 0 && playerAvatarImg) {
-      ctx.drawImage(
-        playerAvatarImg,
-        p.x - p.radius,
-        p.y - p.radius,
-        p.radius * 2,
-        p.radius * 2
-      );
+    const img = avatarImages[p.id];
+    if (img && img.complete) {
+      ctx.drawImage(img, p.x - p.radius, p.y - p.radius, p.radius * 2, p.radius * 2);
     } else {
       ctx.fillStyle = p.color;
       ctx.fillRect(p.x - p.radius, p.y - p.radius, p.radius * 2, p.radius * 2);
-      ctx.font = "24px sans-serif";
+      ctx.font = "28px sans-serif";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(p.emoji, p.x, p.y + 2);
+      ctx.fillText(p.emoji || "😎", p.x, p.y + 2);
     }
     ctx.restore();
 
-    // Glowing border (flashes pink when shoving!)
+    // Glowing border (flashes pink when shoving)
     ctx.beginPath();
     ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
-    ctx.lineWidth = p.dashTimer > 0 ? 5 : 3;
+    ctx.lineWidth = p.dashTimer > 0 ? 6 : 3;
     ctx.strokeStyle = p.dashTimer > 0 ? "#ff2a85" : p.color;
     ctx.stroke();
 
     // Nickname
     ctx.fillStyle = "#fff";
-    ctx.font = "bold 13px sans-serif";
+    ctx.font = "bold 16px sans-serif";
     ctx.textAlign = "center";
-    ctx.fillText(p.name, p.x, p.y + p.radius + 16);
+    ctx.fillText(p.name, p.x, p.y + p.radius + 20);
   });
 
-  // Survival Timer & Alive Count (Top-Left)
-  const seconds = Math.floor(frameCount / 60);
-  const aliveCount = players.filter((p) => p.alive).length;
-  ctx.fillStyle = "#00f3ff";
-  ctx.font = "bold 18px sans-serif";
-  ctx.textAlign = "left";
-  ctx.fillText(`⏱️ ${seconds}s   |   Alive: ${aliveCount}/${players.length}`, 20, 36);
-
-  // Round Over / Win Banner
-  if (roundBanner) {
+  // Winner Banner
+  if (state.banner) {
     ctx.fillStyle = "#ff2a85";
-    ctx.font = "bold 28px sans-serif";
+    ctx.font = "bold 42px sans-serif";
     ctx.textAlign = "center";
-    ctx.fillText(roundBanner, cx, cy - 30);
+    ctx.fillText(state.banner, CENTER, CENTER - 40);
   }
+
+  ctx.restore();
+
+  // HUD Timer & Alive Count (Top-Left)
+  const seconds = Math.floor(state.frameCount / 60);
+  const aliveCount = playerList.filter((p) => p.alive).length;
+  ctx.fillStyle = "#00f3ff";
+  ctx.font = "bold 16px sans-serif";
+  ctx.textAlign = "left";
+  ctx.fillText(`⏱️ ${seconds}s  |  Alive: ${aliveCount}/${playerList.length}`, 16, 32);
 }
 
 function gameLoop() {
-  updateGame();
+  if (mode === "client") {
+    if (hostConn && hostConn.open) {
+      hostConn.send({ type: "input", input: getMyInput() });
+    }
+  } else {
+    updateHostPhysics();
+  }
+
   drawGame();
   animationId = requestAnimationFrame(gameLoop);
 }
 
-// --- SCREEN SWITCHING ---
-startBtn.addEventListener("click", () => {
+// --- SCREEN MANAGEMENT ---
+function enterArena() {
+  mpStatus.textContent = "";
   lobby.classList.add("hidden");
   gameScreen.classList.remove("hidden");
   resizeCanvas();
-  resetRound();
   gameLoop();
-});
+}
 
-backBtn.addEventListener("click", () => {
+function leaveArena() {
   cancelAnimationFrame(animationId);
+  if (peer) {
+    peer.destroy();
+    peer = null;
+  }
+  connections = {};
+  hostConn = null;
   gameScreen.classList.add("hidden");
   lobby.classList.remove("hidden");
-});
+}
+
+backBtn.addEventListener("click", leaveArena);
