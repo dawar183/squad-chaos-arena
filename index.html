@@ -1,1 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Squad Chaos Arena</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
 
+  <!-- LOBBY SCREEN -->
+  <div id="lobby" class="card">
+    <h1 class="neon-title">SQUAD CHAOS</h1>
+    <p class="subtitle">Neon Cyber Ring</p>
+
+    <!-- Avatar Preview -->
+    <div class="avatar-preview-wrap">
+      <canvas id="avatarPreview" width="110" height="110"></canvas>
+    </div>
+
+    <!-- Nickname -->
+    <input type="text" id="nicknameInput" placeholder="Enter your nickname..." maxlength="12" />
+
+    <!-- Face Upload -->
+    <label class="btn btn-cyan" for="faceUpload">📷 Upload Your Face</label>
+    <input type="file" id="faceUpload" accept="image/*" hidden />
+
+    <!-- Voice Recorder -->
+    <div class="voice-box">
+      <button id="recordBtn" class="btn btn-pink">🎙️ Record Out Sound (2s)</button>
+      <div class="voice-controls">
+        <button id="playVoiceBtn" class="btn btn-small" disabled>▶ Test</button>
+        <select id="voiceEffect">
+          <option value="1">Normal Voice</option>
+          <option value="1.6">🐿️ Chipmunk</option>
+          <option value="0.65">👹 Deep Voice</option>
+        </select>
+      </div>
+      <p id="recordStatus" class="status-text">No sound recorded yet</p>
+    </div>
+
+    <!-- Enter Arena -->
+    <button id="startBtn" class="btn btn-start">⚡ Enter Neon Arena (Solo Test)</button>
+  </div>
+
+  <!-- GAME ARENA SCREEN -->
+  <div id="gameScreen" class="hidden">
+    <div id="hud">
+      <span>Move: <b>WASD / Arrows</b></span>
+      <span>Shove/Dash: <b>SPACE</b></span>
+      <button id="backBtn" class="btn btn-small">⬅ Lobby</button>
+    </div>
+    <canvas id="arenaCanvas"></canvas>
+  </div>
+
+  <script src="game.js"></script>
+</body>
+</html>
