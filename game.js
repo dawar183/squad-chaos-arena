@@ -114,7 +114,7 @@ playVoiceBtn.addEventListener("click", () => {
 
 // --- LIVE VOICE CHAT (PEERJS MEDIA) ---
 let localVoiceStream = null;
-let voiceCalls = {}; // peerId -> MediaConnection
+let voiceCalls = {};
 let isMuted = false;
 
 async function initVoiceChat() {
@@ -150,7 +150,6 @@ function attachRemoteAudio(peerId, stream) {
 function connectVoiceToPeers() {
   if (!peer || !localVoiceStream) return;
   Object.keys(profiles).forEach((pid) => {
-    // Only one side initiates the call (using ID comparison) to avoid double calls
     if (pid !== myId && !voiceCalls[pid] && myId < pid) {
       const call = peer.call(pid, localVoiceStream);
       if (call) {
@@ -216,11 +215,13 @@ let avatarImages = {};
 
 let state = {
   players: {},
+  scores: {}, // playerId -> win count
   sawblades: [],
   ringRadius: MAX_RING,
   laserAngle: 0,
   frameCount: 0,
   banner: "",
+  roundOver: false,
 };
 
 let remoteInputs = {};
@@ -347,6 +348,7 @@ createRoomBtn.addEventListener("click", async () => {
     profiles = {};
     avatarImages = {};
     connections = {};
+    state.scores = {}; // Fresh scoreboard for new room
     saveProfile(myId, getMyProfile());
 
     roomBadge.textContent = "CODE: " + code;
@@ -373,6 +375,7 @@ createRoomBtn.addEventListener("click", async () => {
     conn.on("close", () => {
       delete connections[conn.peer];
       delete state.players[conn.peer];
+      delete state.scores[conn.peer];
       delete remoteInputs[conn.peer];
       removeVoicePeer(conn.peer);
     });
@@ -442,6 +445,7 @@ soloBtn.addEventListener("click", () => {
   myId = "local";
   profiles = {};
   avatarImages = {};
+  state.scores = {}; // Fresh scoreboard for solo session
   saveProfile(myId, getMyProfile());
 
   roomBadge.classList.add("hidden");
@@ -459,6 +463,12 @@ restartBtn.addEventListener("click", () => {
 function addPlayerToArena(id, name, isBot = false, emoji = "🤖") {
   const count = Object.keys(state.players).length;
   const angle = (count * Math.PI * 2) / 6;
+
+  // Keep existing win count if they already played a round
+  if (state.scores[id] === undefined) {
+    state.scores[id] = 0;
+  }
+
   state.players[id] = {
     id,
     name,
@@ -484,6 +494,7 @@ function resetRound() {
   state.laserAngle = 0;
   state.frameCount = 0;
   state.banner = "";
+  state.roundOver = false;
   state.players = {};
 
   if (mode === "solo") {
@@ -645,16 +656,77 @@ function updateHostPhysics() {
     }
   }
 
+  // Check Winner & Update Scoreboard
   const alive = playerList.filter((p) => p.alive);
-  if (playerList.length > 1 && alive.length === 1 && !state.banner) {
-    state.banner = `🏆 ${alive[0].name} WINS!`;
-  } else if (alive.length === 0 && !state.banner) {
-    state.banner = "💀 EVERYONE OUT!";
+  if (!state.roundOver) {
+    if (playerList.length > 1 && alive.length === 1) {
+      const winner = alive[0];
+      state.scores[winner.id] = (state.scores[winner.id] || 0) + 1;
+      state.banner = `🏆 ${winner.name} WINS!`;
+      state.roundOver = true;
+    } else if (alive.length === 0 && playerList.length > 0) {
+      state.banner = "💀 EVERYONE OUT!";
+      state.roundOver = true;
+    }
   }
 
   if (mode === "host" && state.frameCount % 2 === 0) {
     broadcast({ type: "state", state });
   }
+}
+
+// --- LIVE SCOREBOARD DRAWING ---
+function drawScoreboard(playerList) {
+  if (playerList.length === 0) return;
+
+  // Sort players by highest wins first
+  const sorted = [...playerList].sort(
+    (a, b) => (state.scores[b.id] || 0) - (state.scores[a.id] || 0)
+  );
+  const topScore = state.scores[sorted[0].id] || 0;
+
+  const boxW = 195;
+  const rowH = 26;
+  const boxH = 38 + sorted.length * rowH;
+  const boxX = canvas.width - boxW - 14;
+  const boxY = 62;
+
+  // Background panel
+  ctx.save();
+  ctx.fillStyle = "rgba(10, 14, 34, 0.82)";
+  ctx.strokeStyle = "#00f3ff";
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.roundRect(boxX, boxY, boxW, boxH, 12);
+  ctx.fill();
+  ctx.stroke();
+
+  // Header
+  ctx.fillStyle = "#00f3ff";
+  ctx.font = "bold 13px sans-serif";
+  ctx.textAlign = "left";
+  ctx.fillText("🏆 SCOREBOARD", boxX + 12, boxY + 23);
+
+  // Player rows
+  sorted.forEach((p, idx) => {
+    const y = boxY + 48 + idx * rowH;
+    const wins = state.scores[p.id] || 0;
+    const isLeader = topScore > 0 && wins === topScore;
+    const statusIcon = p.alive ? "🟢" : "💀";
+    const crown = isLeader ? "👑 " : "";
+
+    ctx.fillStyle = p.alive ? "#ffffff" : "#7b84a8";
+    ctx.font = isLeader ? "bold 13px sans-serif" : "13px sans-serif";
+    ctx.textAlign = "left";
+    ctx.fillText(`${statusIcon} ${crown}${p.name.slice(0, 10)}`, boxX + 10, y);
+
+    ctx.fillStyle = "#ff2a85";
+    ctx.font = "bold 14px sans-serif";
+    ctx.textAlign = "right";
+    ctx.fillText(`${wins}W`, boxX + boxW - 12, y);
+  });
+
+  ctx.restore();
 }
 
 // --- RENDERING ---
@@ -764,12 +836,16 @@ function drawGame() {
 
   ctx.restore();
 
+  // Top-Left Timer & Alive Count
   const seconds = Math.floor(state.frameCount / 60);
   const aliveCount = playerList.filter((p) => p.alive).length;
   ctx.fillStyle = "#00f3ff";
   ctx.font = "bold 16px sans-serif";
   ctx.textAlign = "left";
   ctx.fillText(`⏱️ ${seconds}s  |  Alive: ${aliveCount}/${playerList.length}`, 16, 32);
+
+  // Top-Right Live Scoreboard
+  drawScoreboard(playerList);
 }
 
 function gameLoop() {
@@ -803,6 +879,7 @@ function leaveArena() {
   }
   connections = {};
   hostConn = null;
+  state.scores = {};
   gameScreen.classList.add("hidden");
   lobby.classList.remove("hidden");
 }
