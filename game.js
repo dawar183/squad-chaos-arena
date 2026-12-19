@@ -204,6 +204,12 @@ const CENTER = WORLD_SIZE / 2;
 const MAX_RING = 330;
 const COLORS = ["#00f3ff", "#ff9900", "#a855f7", "#22c55e", "#facc15", "#ff2a85"];
 
+const POWERUP_TYPES = [
+  { type: "giant", icon: "💪", color: "#a855f7", label: "GIANT" },
+  { type: "speed", icon: "⚡", color: "#facc15", label: "SPEED" },
+  { type: "shield", icon: "🛡️", color: "#00f3ff", label: "SHIELD" },
+];
+
 let mode = "solo";
 let peer = null;
 let connections = {};
@@ -215,8 +221,9 @@ let avatarImages = {};
 
 let state = {
   players: {},
-  scores: {}, // playerId -> win count
+  scores: {},
   sawblades: [],
+  powerups: [],
   ringRadius: MAX_RING,
   laserAngle: 0,
   frameCount: 0,
@@ -348,7 +355,7 @@ createRoomBtn.addEventListener("click", async () => {
     profiles = {};
     avatarImages = {};
     connections = {};
-    state.scores = {}; // Fresh scoreboard for new room
+    state.scores = {};
     saveProfile(myId, getMyProfile());
 
     roomBadge.textContent = "CODE: " + code;
@@ -445,7 +452,7 @@ soloBtn.addEventListener("click", () => {
   myId = "local";
   profiles = {};
   avatarImages = {};
-  state.scores = {}; // Fresh scoreboard for solo session
+  state.scores = {};
   saveProfile(myId, getMyProfile());
 
   roomBadge.classList.add("hidden");
@@ -464,7 +471,6 @@ function addPlayerToArena(id, name, isBot = false, emoji = "🤖") {
   const count = Object.keys(state.players).length;
   const angle = (count * Math.PI * 2) / 6;
 
-  // Keep existing win count if they already played a round
   if (state.scores[id] === undefined) {
     state.scores[id] = 0;
   }
@@ -481,6 +487,9 @@ function addPlayerToArena(id, name, isBot = false, emoji = "🤖") {
     friction: 0.89,
     dashCooldown: 0,
     dashTimer: 0,
+    giantTimer: 0,
+    speedTimer: 0,
+    shieldTimer: 0,
     alive: true,
     isBot,
     color: COLORS[count % COLORS.length],
@@ -491,6 +500,7 @@ function addPlayerToArena(id, name, isBot = false, emoji = "🤖") {
 function resetRound() {
   state.ringRadius = MAX_RING;
   state.sawblades = [];
+  state.powerups = [];
   state.laserAngle = 0;
   state.frameCount = 0;
   state.banner = "";
@@ -527,16 +537,35 @@ function spawnSawblade() {
   });
 }
 
+function spawnPowerup() {
+  if (state.powerups.length >= 2) return;
+  const template = POWERUP_TYPES[Math.floor(Math.random() * POWERUP_TYPES.length)];
+  const angle = Math.random() * Math.PI * 2;
+  const dist = 40 + Math.random() * Math.max(20, state.ringRadius - 95);
+
+  state.powerups.push({
+    x: CENTER + Math.cos(angle) * dist,
+    y: CENTER + Math.sin(angle) * dist,
+    radius: 22,
+    type: template.type,
+    icon: template.icon,
+    color: template.color,
+    label: template.label,
+  });
+}
+
 function applyInput(p, input) {
   if (!p || !p.alive || !input) return;
-  p.vx += input.ix * p.speed;
-  p.vy += input.iy * p.speed;
+  const speedBoost = p.speedTimer > 0 ? 1.55 : 1;
+  p.vx += input.ix * p.speed * speedBoost;
+  p.vy += input.iy * p.speed * speedBoost;
 
   if (input.dash && p.dashCooldown <= 0) {
     const mag = Math.hypot(p.vx, p.vy);
     const angle = mag > 0.2 ? Math.atan2(p.vy, p.vx) : 0;
-    p.vx += Math.cos(angle) * 16;
-    p.vy += Math.sin(angle) * 16;
+    const dashPower = p.speedTimer > 0 ? 20 : 16;
+    p.vx += Math.cos(angle) * dashPower;
+    p.vy += Math.sin(angle) * dashPower;
     p.dashCooldown = 45;
     p.dashTimer = 14;
   }
@@ -552,6 +581,7 @@ function updateHostPhysics() {
   state.laserAngle += 0.015 + Math.min(state.frameCount * 0.00001, 0.02);
 
   if (state.frameCount % 150 === 0) spawnSawblade();
+  if (state.frameCount % 360 === 180) spawnPowerup();
 
   applyInput(state.players[myId], getMyInput());
 
@@ -560,21 +590,30 @@ function updateHostPhysics() {
     inp.dash = false;
   });
 
+  // Bot AI (also chases nearby power-ups!)
   const me = state.players[myId];
   playerList.forEach((p) => {
     if (!p.isBot || !p.alive) return;
+    const boost = p.speedTimer > 0 ? 1.45 : 1;
     const distToCenter = Math.hypot(p.x - CENTER, p.y - CENTER);
+
     if (distToCenter > state.ringRadius - 60) {
       const a = Math.atan2(CENTER - p.y, CENTER - p.x);
-      p.vx += Math.cos(a) * p.speed;
-      p.vy += Math.sin(a) * p.speed;
+      p.vx += Math.cos(a) * p.speed * boost;
+      p.vy += Math.sin(a) * p.speed * boost;
+    } else if (state.powerups.length > 0) {
+      const pu = state.powerups[0];
+      const a = Math.atan2(pu.y - p.y, pu.x - p.x);
+      p.vx += Math.cos(a) * p.speed * 0.75 * boost;
+      p.vy += Math.sin(a) * p.speed * 0.75 * boost;
     } else if (me && me.alive) {
       const a = Math.atan2(me.y - p.y, me.x - p.x);
-      p.vx += Math.cos(a) * p.speed * 0.65;
-      p.vy += Math.sin(a) * p.speed * 0.65;
+      p.vx += Math.cos(a) * p.speed * 0.65 * boost;
+      p.vy += Math.sin(a) * p.speed * 0.65 * boost;
     }
   });
 
+  // Move players & update timers
   playerList.forEach((p) => {
     if (!p.alive) return;
     p.vx *= p.friction;
@@ -584,18 +623,27 @@ function updateHostPhysics() {
 
     if (p.dashCooldown > 0) p.dashCooldown--;
     if (p.dashTimer > 0) p.dashTimer--;
+    if (p.giantTimer > 0) p.giantTimer--;
+    if (p.speedTimer > 0) p.speedTimer--;
+    if (p.shieldTimer > 0) p.shieldTimer--;
 
-    if (laserActive) {
+    // Giant Mode scales your face up!
+    p.radius = p.giantTimer > 0 ? 46 : 30;
+
+    // Laser hit (Shield blocks it!)
+    if (laserActive && p.shieldTimer <= 0) {
       const lx = Math.cos(state.laserAngle);
       const ly = Math.sin(state.laserAngle);
       const proj = Math.max(0, Math.min(state.ringRadius, (p.x - CENTER) * lx + (p.y - CENTER) * ly));
       const dist = Math.hypot(p.x - (CENTER + lx * proj), p.y - (CENTER + ly * proj));
       if (dist < p.radius + 7) {
-        p.vx += -ly * 12;
-        p.vy += lx * 12;
+        const resistance = p.giantTimer > 0 ? 0.55 : 1;
+        p.vx += -ly * 12 * resistance;
+        p.vy += lx * 12 * resistance;
       }
     }
 
+    // Ring boundary elimination
     if (Math.hypot(p.x - CENTER, p.y - CENTER) > state.ringRadius) {
       p.alive = false;
       const prof = profiles[p.id];
@@ -604,6 +652,29 @@ function updateHostPhysics() {
     }
   });
 
+  // Power-Up Pickups & Cleanup
+  for (let i = state.powerups.length - 1; i >= 0; i--) {
+    const pu = state.powerups[i];
+
+    // Remove power-up if ring shrunk past it
+    if (Math.hypot(pu.x - CENTER, pu.y - CENTER) > state.ringRadius - 15) {
+      state.powerups.splice(i, 1);
+      continue;
+    }
+
+    for (const p of playerList) {
+      if (!p.alive) continue;
+      if (Math.hypot(p.x - pu.x, p.y - pu.y) < p.radius + pu.radius) {
+        if (pu.type === "giant") p.giantTimer = 360;   // 6 seconds
+        if (pu.type === "speed") p.speedTimer = 360;   // 6 seconds
+        if (pu.type === "shield") p.shieldTimer = 360; // 6 seconds
+        state.powerups.splice(i, 1);
+        break;
+      }
+    }
+  }
+
+  // Player-to-Player Shoving Collisions (with Giant & Shield modifiers)
   for (let i = 0; i < playerList.length; i++) {
     for (let j = i + 1; j < playerList.length; j++) {
       const a = playerList[i];
@@ -624,8 +695,16 @@ function updateHostPhysics() {
         b.x += nx * overlap;
         b.y += ny * overlap;
 
-        const aForce = a.dashTimer > 0 ? 17 : 5.5;
-        const bForce = b.dashTimer > 0 ? 17 : 5.5;
+        let aForce = (a.dashTimer > 0 ? 17 : 5.5) + (a.giantTimer > 0 ? 9 : 0);
+        let bForce = (b.dashTimer > 0 ? 17 : 5.5) + (b.giantTimer > 0 ? 9 : 0);
+
+        // Shield & Giant reduce incoming knockback
+        if (b.shieldTimer > 0) aForce *= 0.25;
+        else if (b.giantTimer > 0) aForce *= 0.55;
+
+        if (a.shieldTimer > 0) bForce *= 0.25;
+        else if (a.giantTimer > 0) bForce *= 0.55;
+
         b.vx += nx * aForce;
         b.vy += ny * aForce;
         a.vx -= nx * bForce;
@@ -634,6 +713,7 @@ function updateHostPhysics() {
     }
   }
 
+  // Sawblades (Shield blocks them!)
   for (let i = state.sawblades.length - 1; i >= 0; i--) {
     const s = state.sawblades[i];
     s.x += s.vx;
@@ -641,13 +721,14 @@ function updateHostPhysics() {
     s.spin += 0.25;
 
     playerList.forEach((p) => {
-      if (!p.alive) return;
+      if (!p.alive || p.shieldTimer > 0) return;
       const dx = p.x - s.x;
       const dy = p.y - s.y;
       const dist = Math.hypot(dx, dy);
       if (dist < p.radius + s.radius && dist > 0) {
-        p.vx += (dx / dist) * 15;
-        p.vy += (dy / dist) * 15;
+        const resistance = p.giantTimer > 0 ? 0.55 : 1;
+        p.vx += (dx / dist) * 15 * resistance;
+        p.vy += (dy / dist) * 15 * resistance;
       }
     });
 
@@ -679,7 +760,6 @@ function updateHostPhysics() {
 function drawScoreboard(playerList) {
   if (playerList.length === 0) return;
 
-  // Sort players by highest wins first
   const sorted = [...playerList].sort(
     (a, b) => (state.scores[b.id] || 0) - (state.scores[a.id] || 0)
   );
@@ -691,7 +771,6 @@ function drawScoreboard(playerList) {
   const boxX = canvas.width - boxW - 14;
   const boxY = 62;
 
-  // Background panel
   ctx.save();
   ctx.fillStyle = "rgba(10, 14, 34, 0.82)";
   ctx.strokeStyle = "#00f3ff";
@@ -701,13 +780,11 @@ function drawScoreboard(playerList) {
   ctx.fill();
   ctx.stroke();
 
-  // Header
   ctx.fillStyle = "#00f3ff";
   ctx.font = "bold 13px sans-serif";
   ctx.textAlign = "left";
   ctx.fillText("🏆 SCOREBOARD", boxX + 12, boxY + 23);
 
-  // Player rows
   sorted.forEach((p, idx) => {
     const y = boxY + 48 + idx * rowH;
     const wins = state.scores[p.id] || 0;
@@ -750,6 +827,32 @@ function drawGame() {
   ctx.shadowBlur = 25;
   ctx.stroke();
   ctx.restore();
+
+  // Power-Up Orbs
+  const pulse = Math.sin(state.frameCount * 0.12) * 3;
+  (state.powerups || []).forEach((pu) => {
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(pu.x, pu.y, pu.radius + pulse, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(10, 14, 34, 0.88)";
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = pu.color;
+    ctx.shadowColor = pu.color;
+    ctx.shadowBlur = 18;
+    ctx.stroke();
+
+    ctx.shadowBlur = 0;
+    ctx.font = "22px sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(pu.icon, pu.x, pu.y + 1);
+
+    ctx.fillStyle = pu.color;
+    ctx.font = "bold 11px sans-serif";
+    ctx.fillText(pu.label, pu.x, pu.y + pu.radius + 14);
+    ctx.restore();
+  });
 
   // Spinning Laser
   if (state.frameCount > 120) {
@@ -796,6 +899,18 @@ function drawGame() {
   playerList.forEach((p) => {
     if (!p.alive) return;
 
+    // Speed Boost yellow aura
+    if (p.speedTimer > 0) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.radius + 7, 0, Math.PI * 2);
+      ctx.strokeStyle = "#facc15";
+      ctx.lineWidth = 4;
+      ctx.setLineDash([8, 6]);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     ctx.save();
     ctx.beginPath();
     ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
@@ -808,19 +923,48 @@ function drawGame() {
     } else {
       ctx.fillStyle = p.color;
       ctx.fillRect(p.x - p.radius, p.y - p.radius, p.radius * 2, p.radius * 2);
-      ctx.font = "28px sans-serif";
+      ctx.font = p.giantTimer > 0 ? "40px sans-serif" : "28px sans-serif";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText(p.emoji || "😎", p.x, p.y + 2);
     }
     ctx.restore();
 
+    // Player border
     ctx.beginPath();
     ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
     ctx.lineWidth = p.dashTimer > 0 ? 6 : 3;
-    ctx.strokeStyle = p.dashTimer > 0 ? "#ff2a85" : p.color;
+    ctx.strokeStyle =
+      p.dashTimer > 0 ? "#ff2a85" : p.giantTimer > 0 ? "#a855f7" : p.color;
     ctx.stroke();
 
+    // Shield glowing bubble
+    if (p.shieldTimer > 0) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.radius + 10, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(0, 243, 255, 0.16)";
+      ctx.fill();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = "#00f3ff";
+      ctx.shadowColor = "#00f3ff";
+      ctx.shadowBlur = 16;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Active power-up icon badge above head
+    let badges = "";
+    if (p.giantTimer > 0) badges += "💪";
+    if (p.speedTimer > 0) badges += "⚡";
+    if (p.shieldTimer > 0) badges += "🛡️";
+    if (badges) {
+      ctx.font = "18px sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText(badges, p.x, p.y - p.radius - 10);
+    }
+
+    // Nickname
     ctx.fillStyle = "#fff";
     ctx.font = "bold 16px sans-serif";
     ctx.textAlign = "center";
