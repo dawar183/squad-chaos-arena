@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>Squad Chaos Arena</title>
   <link rel="stylesheet" href="style.css" />
-  <!-- Free PeerJS Library for Live Multiplayer -->
+  <!-- Free PeerJS Library for Live Multiplayer & Voice Chat -->
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 </head>
 <body>
@@ -60,12 +60,16 @@
     <div id="hud">
       <span id="roomBadge" class="badge hidden">CODE: ----</span>
       <span class="desktop-hint">Move: <b>WASD / Arrows</b> | Shove: <b>SPACE</b></span>
+      <button id="muteBtn" class="btn btn-small hidden">🎤 Mic On</button>
       <button id="restartBtn" class="btn btn-small hidden">🔄 New Round</button>
       <button id="backBtn" class="btn btn-small">⬅ Lobby</button>
     </div>
 
-    <!-- Mobile Shove Button (Also clickable with mouse) -->
+    <!-- Mobile Shove Button -->
     <button id="shoveBtn" class="shove-btn">💥 SHOVE!</button>
+
+    <!-- Hidden container for friends' live voice streams -->
+    <div id="audioContainer" class="hidden"></div>
 
     <canvas id="arenaCanvas"></canvas>
   </div>
