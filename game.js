@@ -18,16 +18,18 @@ const mpStatus = document.getElementById("mpStatus");
 const soloBtn = document.getElementById("soloBtn");
 
 const roomBadge = document.getElementById("roomBadge");
+const muteBtn = document.getElementById("muteBtn");
 const restartBtn = document.getElementById("restartBtn");
 const backBtn = document.getElementById("backBtn");
 const shoveBtn = document.getElementById("shoveBtn");
+const audioContainer = document.getElementById("audioContainer");
 
 const canvas = document.getElementById("arenaCanvas");
 const ctx = canvas.getContext("2d");
 
 // --- PLAYER CUSTOMIZATION ---
-let myAvatarData = null; // Base64 string shared over PeerJS
-let myAudioData = null;  // Base64 string shared over PeerJS
+let myAvatarData = null;
+let myAudioData = null;
 let mediaRecorder = null;
 let audioChunks = [];
 
@@ -63,7 +65,7 @@ faceUpload.addEventListener("change", (e) => {
   reader.readAsDataURL(file);
 });
 
-// 2. 2-SECOND VOICE RECORDER
+// 2. 2-SECOND VOICE RECORDER (ELIMINATION SOUND)
 recordBtn.addEventListener("click", async () => {
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -110,23 +112,108 @@ playVoiceBtn.addEventListener("click", () => {
   playSoundData(myAudioData, voiceEffect.value);
 });
 
+// --- LIVE VOICE CHAT (PEERJS MEDIA) ---
+let localVoiceStream = null;
+let voiceCalls = {}; // peerId -> MediaConnection
+let isMuted = false;
+
+async function initVoiceChat() {
+  isMuted = false;
+  try {
+    localVoiceStream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true },
+    });
+    muteBtn.textContent = "🎤 Mic On";
+    muteBtn.style.background = "#00a8b5";
+    muteBtn.classList.remove("hidden");
+  } catch (err) {
+    localVoiceStream = null;
+    muteBtn.textContent = "🔇 No Mic";
+    muteBtn.style.background = "#444";
+    muteBtn.classList.remove("hidden");
+  }
+}
+
+function attachRemoteAudio(peerId, stream) {
+  let audioEl = document.getElementById("voice-" + peerId);
+  if (!audioEl) {
+    audioEl = document.createElement("audio");
+    audioEl.id = "voice-" + peerId;
+    audioEl.autoplay = true;
+    audioEl.playsInline = true;
+    audioContainer.appendChild(audioEl);
+  }
+  audioEl.srcObject = stream;
+  audioEl.play().catch(() => {});
+}
+
+function connectVoiceToPeers() {
+  if (!peer || !localVoiceStream) return;
+  Object.keys(profiles).forEach((pid) => {
+    // Only one side initiates the call (using ID comparison) to avoid double calls
+    if (pid !== myId && !voiceCalls[pid] && myId < pid) {
+      const call = peer.call(pid, localVoiceStream);
+      if (call) {
+        voiceCalls[pid] = call;
+        call.on("stream", (remoteStream) => attachRemoteAudio(pid, remoteStream));
+        call.on("close", () => removeVoicePeer(pid));
+      }
+    }
+  });
+}
+
+function setupIncomingVoiceHandler() {
+  peer.on("call", (call) => {
+    call.answer(localVoiceStream || undefined);
+    voiceCalls[call.peer] = call;
+    call.on("stream", (remoteStream) => attachRemoteAudio(call.peer, remoteStream));
+    call.on("close", () => removeVoicePeer(call.peer));
+  });
+}
+
+function removeVoicePeer(peerId) {
+  if (voiceCalls[peerId]) {
+    voiceCalls[peerId].close();
+    delete voiceCalls[peerId];
+  }
+  const el = document.getElementById("voice-" + peerId);
+  if (el) el.remove();
+}
+
+function stopVoiceChat() {
+  Object.keys(voiceCalls).forEach(removeVoicePeer);
+  voiceCalls = {};
+  audioContainer.innerHTML = "";
+  if (localVoiceStream) {
+    localVoiceStream.getTracks().forEach((t) => t.stop());
+    localVoiceStream = null;
+  }
+  muteBtn.classList.add("hidden");
+}
+
+muteBtn.addEventListener("click", () => {
+  if (!localVoiceStream) return;
+  isMuted = !isMuted;
+  localVoiceStream.getAudioTracks().forEach((t) => (t.enabled = !isMuted));
+  muteBtn.textContent = isMuted ? "🔇 Muted" : "🎤 Mic On";
+  muteBtn.style.background = isMuted ? "#d91b6b" : "#00a8b5";
+});
+
 // --- MULTIPLAYER & WORLD STATE ---
 const WORLD_SIZE = 800;
 const CENTER = WORLD_SIZE / 2;
 const MAX_RING = 330;
 const COLORS = ["#00f3ff", "#ff9900", "#a855f7", "#22c55e", "#facc15", "#ff2a85"];
 
-let mode = "solo"; // "solo", "host", or "client"
+let mode = "solo";
 let peer = null;
-let connections = {}; // Host stores connected clients here
-let hostConn = null;  // Client stores connection to host here
+let connections = {};
+let hostConn = null;
 let myId = "local";
 
-// Cached faces & voices for all players in the room
-let profiles = {};    // id -> { name, avatarData, audioData, voiceRate }
-let avatarImages = {}; // id -> Image object
+let profiles = {};
+let avatarImages = {};
 
-// Game state (fixed 800x800 world so phones & laptops match)
 let state = {
   players: {},
   sawblades: [],
@@ -136,13 +223,12 @@ let state = {
   banner: "",
 };
 
-let remoteInputs = {}; // Host stores each client's latest input
+let remoteInputs = {};
 let keys = {};
 let pendingDash = false;
 let touchTarget = null;
 let animationId = null;
 
-// Screen scaling helpers
 let viewScale = 1;
 let viewOffsetX = 0;
 let viewOffsetY = 0;
@@ -156,7 +242,7 @@ function resizeCanvas() {
 }
 window.addEventListener("resize", resizeCanvas);
 
-// --- INPUT HANDLING (KEYBOARD + TOUCH) ---
+// --- INPUT HANDLING ---
 window.addEventListener("keydown", (e) => {
   keys[e.code] = true;
   if (e.code === "Space") pendingDash = true;
@@ -193,7 +279,6 @@ function getMyInput() {
   if (keys["ArrowLeft"] || keys["KeyA"]) ix -= 1;
   if (keys["ArrowRight"] || keys["KeyD"]) ix += 1;
 
-  // Touch steering toward finger
   const me = state.players[myId];
   if (touchTarget && me && me.alive) {
     const dx = touchTarget.x - me.x;
@@ -247,12 +332,16 @@ function generateCode() {
   return code;
 }
 
-createRoomBtn.addEventListener("click", () => {
+createRoomBtn.addEventListener("click", async () => {
   const code = generateCode();
-  mpStatus.textContent = "Creating room...";
+  mpStatus.textContent = "Starting mic & creating room...";
   mode = "host";
 
+  await initVoiceChat();
+
   peer = new Peer("squad-chaos-" + code);
+  setupIncomingVoiceHandler();
+
   peer.on("open", (id) => {
     myId = id;
     profiles = {};
@@ -274,8 +363,8 @@ createRoomBtn.addEventListener("click", () => {
         saveProfile(conn.peer, data.profile);
         addPlayerToArena(conn.peer, data.profile.name, false);
 
-        // Send all players' faces & voices to everyone
         broadcast({ type: "profiles", profiles });
+        connectVoiceToPeers();
       } else if (data.type === "input") {
         remoteInputs[conn.peer] = data.input;
       }
@@ -285,6 +374,7 @@ createRoomBtn.addEventListener("click", () => {
       delete connections[conn.peer];
       delete state.players[conn.peer];
       delete remoteInputs[conn.peer];
+      removeVoicePeer(conn.peer);
     });
   });
 
@@ -293,17 +383,21 @@ createRoomBtn.addEventListener("click", () => {
   });
 });
 
-joinRoomBtn.addEventListener("click", () => {
+joinRoomBtn.addEventListener("click", async () => {
   const code = roomCodeInput.value.trim().toUpperCase();
   if (code.length !== 4) {
     mpStatus.textContent = "Enter a 4-letter Room Code!";
     return;
   }
 
-  mpStatus.textContent = "Joining room " + code + "...";
+  mpStatus.textContent = "Starting mic & joining " + code + "...";
   mode = "client";
 
+  await initVoiceChat();
+
   peer = new Peer();
+  setupIncomingVoiceHandler();
+
   peer.on("open", (id) => {
     myId = id;
     hostConn = peer.connect("squad-chaos-" + code);
@@ -321,6 +415,7 @@ joinRoomBtn.addEventListener("click", () => {
         Object.entries(data.profiles).forEach(([pid, prof]) => {
           if (!profiles[pid]) saveProfile(pid, prof);
         });
+        connectVoiceToPeers();
       } else if (data.type === "state") {
         state = data.state;
       } else if (data.type === "eliminated") {
@@ -350,6 +445,7 @@ soloBtn.addEventListener("click", () => {
   saveProfile(myId, getMyProfile());
 
   roomBadge.classList.add("hidden");
+  muteBtn.classList.add("hidden");
   restartBtn.classList.remove("hidden");
   enterArena();
   resetRound();
@@ -359,7 +455,7 @@ restartBtn.addEventListener("click", () => {
   if (mode !== "client") resetRound();
 });
 
-// --- ARENA & PHYSICS ENGINE (RUNS ON HOST OR SOLO) ---
+// --- ARENA & PHYSICS ENGINE ---
 function addPlayerToArena(id, name, isBot = false, emoji = "🤖") {
   const count = Object.keys(state.players).length;
   const angle = (count * Math.PI * 2) / 6;
@@ -439,26 +535,20 @@ function updateHostPhysics() {
   state.frameCount++;
   const playerList = Object.values(state.players);
 
-  // Shrink ring slowly
   if (state.ringRadius > 120) state.ringRadius -= 0.08;
 
-  // Spinning laser activates after 2 seconds
   const laserActive = state.frameCount > 120;
   state.laserAngle += 0.015 + Math.min(state.frameCount * 0.00001, 0.02);
 
-  // Spawn sawblades every 2.5 seconds
   if (state.frameCount % 150 === 0) spawnSawblade();
 
-  // Apply Host's own input
   applyInput(state.players[myId], getMyInput());
 
-  // Apply connected friends' inputs
   Object.entries(remoteInputs).forEach(([pid, inp]) => {
     applyInput(state.players[pid], inp);
-    inp.dash = false; // consume dash
+    inp.dash = false;
   });
 
-  // Update AI Bots (Solo Mode)
   const me = state.players[myId];
   playerList.forEach((p) => {
     if (!p.isBot || !p.alive) return;
@@ -474,7 +564,6 @@ function updateHostPhysics() {
     }
   });
 
-  // Move players, check laser & ring edge
   playerList.forEach((p) => {
     if (!p.alive) return;
     p.vx *= p.friction;
@@ -485,7 +574,6 @@ function updateHostPhysics() {
     if (p.dashCooldown > 0) p.dashCooldown--;
     if (p.dashTimer > 0) p.dashTimer--;
 
-    // Spinning Laser hit
     if (laserActive) {
       const lx = Math.cos(state.laserAngle);
       const ly = Math.sin(state.laserAngle);
@@ -497,17 +585,14 @@ function updateHostPhysics() {
       }
     }
 
-    // Knocked off the Neon Ring!
     if (Math.hypot(p.x - CENTER, p.y - CENTER) > state.ringRadius) {
       p.alive = false;
-      // Play their custom voice locally AND tell all friends to play it!
       const prof = profiles[p.id];
       if (prof && prof.audioData) playSoundData(prof.audioData, prof.voiceRate);
       if (mode === "host") broadcast({ type: "eliminated", id: p.id });
     }
   });
 
-  // Player-to-Player Shoving Collisions
   for (let i = 0; i < playerList.length; i++) {
     for (let j = i + 1; j < playerList.length; j++) {
       const a = playerList[i];
@@ -538,7 +623,6 @@ function updateHostPhysics() {
     }
   }
 
-  // Update Sawblades
   for (let i = state.sawblades.length - 1; i >= 0; i--) {
     const s = state.sawblades[i];
     s.x += s.vx;
@@ -561,7 +645,6 @@ function updateHostPhysics() {
     }
   }
 
-  // Check Winner
   const alive = playerList.filter((p) => p.alive);
   if (playerList.length > 1 && alive.length === 1 && !state.banner) {
     state.banner = `🏆 ${alive[0].name} WINS!`;
@@ -569,7 +652,6 @@ function updateHostPhysics() {
     state.banner = "💀 EVERYONE OUT!";
   }
 
-  // Broadcast state to friends every 2nd frame (~30fps)
   if (mode === "host" && state.frameCount % 2 === 0) {
     broadcast({ type: "state", state });
   }
@@ -661,21 +743,18 @@ function drawGame() {
     }
     ctx.restore();
 
-    // Glowing border (flashes pink when shoving)
     ctx.beginPath();
     ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
     ctx.lineWidth = p.dashTimer > 0 ? 6 : 3;
     ctx.strokeStyle = p.dashTimer > 0 ? "#ff2a85" : p.color;
     ctx.stroke();
 
-    // Nickname
     ctx.fillStyle = "#fff";
     ctx.font = "bold 16px sans-serif";
     ctx.textAlign = "center";
     ctx.fillText(p.name, p.x, p.y + p.radius + 20);
   });
 
-  // Winner Banner
   if (state.banner) {
     ctx.fillStyle = "#ff2a85";
     ctx.font = "bold 42px sans-serif";
@@ -685,7 +764,6 @@ function drawGame() {
 
   ctx.restore();
 
-  // HUD Timer & Alive Count (Top-Left)
   const seconds = Math.floor(state.frameCount / 60);
   const aliveCount = playerList.filter((p) => p.alive).length;
   ctx.fillStyle = "#00f3ff";
@@ -718,6 +796,7 @@ function enterArena() {
 
 function leaveArena() {
   cancelAnimationFrame(animationId);
+  stopVoiceChat();
   if (peer) {
     peer.destroy();
     peer = null;
