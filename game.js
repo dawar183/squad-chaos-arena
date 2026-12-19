@@ -27,6 +27,100 @@ const audioContainer = document.getElementById("audioContainer");
 const canvas = document.getElementById("arenaCanvas");
 const ctx = canvas.getContext("2d");
 
+// --- ARCADE SOUND EFFECTS (WEB AUDIO API) ---
+let audioCtx = null;
+let lastSfxTime = {};
+
+function getAudioCtx() {
+  if (!audioCtx) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (AC) audioCtx = new AC();
+  }
+  if (audioCtx && audioCtx.state === "suspended") {
+    audioCtx.resume().catch(() => {});
+  }
+  return audioCtx;
+}
+
+function playSFX(name) {
+  const nowMs = Date.now();
+  if (lastSfxTime[name] && nowMs - lastSfxTime[name] < 120) return;
+  lastSfxTime[name] = nowMs;
+
+  const ac = getAudioCtx();
+  if (!ac) return;
+  const now = ac.currentTime;
+
+  if (name === "dash") {
+    const osc = ac.createOscillator();
+    const gain = ac.createGain();
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(340, now);
+    osc.frequency.exponentialRampToValueAtTime(110, now + 0.14);
+    gain.gain.setValueAtTime(0.18, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+    osc.connect(gain);
+    gain.connect(ac.destination);
+    osc.start(now);
+    osc.stop(now + 0.14);
+  } else if (name === "bump") {
+    const osc = ac.createOscillator();
+    const gain = ac.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(160, now);
+    osc.frequency.exponentialRampToValueAtTime(45, now + 0.12);
+    gain.gain.setValueAtTime(0.28, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+    osc.connect(gain);
+    gain.connect(ac.destination);
+    osc.start(now);
+    osc.stop(now + 0.12);
+  } else if (name === "zap") {
+    const osc = ac.createOscillator();
+    const gain = ac.createGain();
+    osc.type = "sawtooth";
+    osc.frequency.setValueAtTime(520, now);
+    osc.frequency.linearRampToValueAtTime(140, now + 0.16);
+    gain.gain.setValueAtTime(0.14, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    osc.connect(gain);
+    gain.connect(ac.destination);
+    osc.start(now);
+    osc.stop(now + 0.16);
+  } else if (name === "powerup") {
+    [440, 554, 659, 880].forEach((freq, i) => {
+      const osc = ac.createOscillator();
+      const gain = ac.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, now + i * 0.055);
+      gain.gain.setValueAtTime(0.15, now + i * 0.055);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.055 + 0.14);
+      osc.connect(gain);
+      gain.connect(ac.destination);
+      osc.start(now + i * 0.055);
+      osc.stop(now + i * 0.055 + 0.14);
+    });
+  } else if (name === "win") {
+    [523, 659, 784, 1046].forEach((freq, i) => {
+      const osc = ac.createOscillator();
+      const gain = ac.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(freq, now + i * 0.1);
+      gain.gain.setValueAtTime(0.2, now + i * 0.1);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.1 + 0.26);
+      osc.connect(gain);
+      gain.connect(ac.destination);
+      osc.start(now + i * 0.1);
+      osc.stop(now + i * 0.1 + 0.26);
+    });
+  }
+}
+
+function triggerSFX(name) {
+  playSFX(name);
+  if (mode === "host") broadcast({ type: "sfx", name });
+}
+
 // --- PLAYER CUSTOMIZATION ---
 let myAvatarData = null;
 let myAudioData = null;
@@ -341,6 +435,7 @@ function generateCode() {
 }
 
 createRoomBtn.addEventListener("click", async () => {
+  getAudioCtx();
   const code = generateCode();
   mpStatus.textContent = "Starting mic & creating room...";
   mode = "host";
@@ -394,6 +489,7 @@ createRoomBtn.addEventListener("click", async () => {
 });
 
 joinRoomBtn.addEventListener("click", async () => {
+  getAudioCtx();
   const code = roomCodeInput.value.trim().toUpperCase();
   if (code.length !== 4) {
     mpStatus.textContent = "Enter a 4-letter Room Code!";
@@ -428,6 +524,8 @@ joinRoomBtn.addEventListener("click", async () => {
         connectVoiceToPeers();
       } else if (data.type === "state") {
         state = data.state;
+      } else if (data.type === "sfx") {
+        playSFX(data.name);
       } else if (data.type === "eliminated") {
         const prof = profiles[data.id];
         if (prof && prof.audioData) {
@@ -448,6 +546,7 @@ joinRoomBtn.addEventListener("click", async () => {
 });
 
 soloBtn.addEventListener("click", () => {
+  getAudioCtx();
   mode = "solo";
   myId = "local";
   profiles = {};
@@ -568,6 +667,7 @@ function applyInput(p, input) {
     p.vy += Math.sin(angle) * dashPower;
     p.dashCooldown = 45;
     p.dashTimer = 14;
+    triggerSFX("dash");
   }
 }
 
@@ -590,7 +690,7 @@ function updateHostPhysics() {
     inp.dash = false;
   });
 
-  // Bot AI (also chases nearby power-ups!)
+  // Bot AI
   const me = state.players[myId];
   playerList.forEach((p) => {
     if (!p.isBot || !p.alive) return;
@@ -627,10 +727,9 @@ function updateHostPhysics() {
     if (p.speedTimer > 0) p.speedTimer--;
     if (p.shieldTimer > 0) p.shieldTimer--;
 
-    // Giant Mode scales your face up!
     p.radius = p.giantTimer > 0 ? 46 : 30;
 
-    // Laser hit (Shield blocks it!)
+    // Laser hit
     if (laserActive && p.shieldTimer <= 0) {
       const lx = Math.cos(state.laserAngle);
       const ly = Math.sin(state.laserAngle);
@@ -640,6 +739,7 @@ function updateHostPhysics() {
         const resistance = p.giantTimer > 0 ? 0.55 : 1;
         p.vx += -ly * 12 * resistance;
         p.vy += lx * 12 * resistance;
+        triggerSFX("zap");
       }
     }
 
@@ -652,11 +752,10 @@ function updateHostPhysics() {
     }
   });
 
-  // Power-Up Pickups & Cleanup
+  // Power-Up Pickups
   for (let i = state.powerups.length - 1; i >= 0; i--) {
     const pu = state.powerups[i];
 
-    // Remove power-up if ring shrunk past it
     if (Math.hypot(pu.x - CENTER, pu.y - CENTER) > state.ringRadius - 15) {
       state.powerups.splice(i, 1);
       continue;
@@ -665,16 +764,17 @@ function updateHostPhysics() {
     for (const p of playerList) {
       if (!p.alive) continue;
       if (Math.hypot(p.x - pu.x, p.y - pu.y) < p.radius + pu.radius) {
-        if (pu.type === "giant") p.giantTimer = 360;   // 6 seconds
-        if (pu.type === "speed") p.speedTimer = 360;   // 6 seconds
-        if (pu.type === "shield") p.shieldTimer = 360; // 6 seconds
+        if (pu.type === "giant") p.giantTimer = 360;
+        if (pu.type === "speed") p.speedTimer = 360;
+        if (pu.type === "shield") p.shieldTimer = 360;
+        triggerSFX("powerup");
         state.powerups.splice(i, 1);
         break;
       }
     }
   }
 
-  // Player-to-Player Shoving Collisions (with Giant & Shield modifiers)
+  // Player-to-Player Shoving Collisions
   for (let i = 0; i < playerList.length; i++) {
     for (let j = i + 1; j < playerList.length; j++) {
       const a = playerList[i];
@@ -698,7 +798,6 @@ function updateHostPhysics() {
         let aForce = (a.dashTimer > 0 ? 17 : 5.5) + (a.giantTimer > 0 ? 9 : 0);
         let bForce = (b.dashTimer > 0 ? 17 : 5.5) + (b.giantTimer > 0 ? 9 : 0);
 
-        // Shield & Giant reduce incoming knockback
         if (b.shieldTimer > 0) aForce *= 0.25;
         else if (b.giantTimer > 0) aForce *= 0.55;
 
@@ -709,11 +808,12 @@ function updateHostPhysics() {
         b.vy += ny * aForce;
         a.vx -= nx * bForce;
         a.vy -= ny * bForce;
+        triggerSFX("bump");
       }
     }
   }
 
-  // Sawblades (Shield blocks them!)
+  // Sawblades
   for (let i = state.sawblades.length - 1; i >= 0; i--) {
     const s = state.sawblades[i];
     s.x += s.vx;
@@ -729,6 +829,7 @@ function updateHostPhysics() {
         const resistance = p.giantTimer > 0 ? 0.55 : 1;
         p.vx += (dx / dist) * 15 * resistance;
         p.vy += (dy / dist) * 15 * resistance;
+        triggerSFX("zap");
       }
     });
 
@@ -745,6 +846,7 @@ function updateHostPhysics() {
       state.scores[winner.id] = (state.scores[winner.id] || 0) + 1;
       state.banner = `🏆 ${winner.name} WINS!`;
       state.roundOver = true;
+      triggerSFX("win");
     } else if (alive.length === 0 && playerList.length > 0) {
       state.banner = "💀 EVERYONE OUT!";
       state.roundOver = true;
@@ -899,7 +1001,6 @@ function drawGame() {
   playerList.forEach((p) => {
     if (!p.alive) return;
 
-    // Speed Boost yellow aura
     if (p.speedTimer > 0) {
       ctx.save();
       ctx.beginPath();
@@ -930,7 +1031,6 @@ function drawGame() {
     }
     ctx.restore();
 
-    // Player border
     ctx.beginPath();
     ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
     ctx.lineWidth = p.dashTimer > 0 ? 6 : 3;
@@ -938,7 +1038,6 @@ function drawGame() {
       p.dashTimer > 0 ? "#ff2a85" : p.giantTimer > 0 ? "#a855f7" : p.color;
     ctx.stroke();
 
-    // Shield glowing bubble
     if (p.shieldTimer > 0) {
       ctx.save();
       ctx.beginPath();
@@ -953,7 +1052,6 @@ function drawGame() {
       ctx.restore();
     }
 
-    // Active power-up icon badge above head
     let badges = "";
     if (p.giantTimer > 0) badges += "💪";
     if (p.speedTimer > 0) badges += "⚡";
@@ -964,7 +1062,6 @@ function drawGame() {
       ctx.fillText(badges, p.x, p.y - p.radius - 10);
     }
 
-    // Nickname
     ctx.fillStyle = "#fff";
     ctx.font = "bold 16px sans-serif";
     ctx.textAlign = "center";
