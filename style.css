@@ -3,6 +3,8 @@
   margin: 0;
   padding: 0;
   font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 body {
@@ -13,6 +15,7 @@ body {
   justify-content: center;
   align-items: center;
   overflow: hidden;
+  touch-action: none;
 }
 
 .hidden {
@@ -21,21 +24,23 @@ body {
 
 /* LOBBY CARD */
 .card {
-  background: rgba(15, 20, 45, 0.9);
+  background: rgba(15, 20, 45, 0.92);
   border: 2px solid #00f3ff;
   box-shadow: 0 0 25px rgba(0, 243, 255, 0.35);
   border-radius: 18px;
-  padding: 26px 22px;
+  padding: 20px;
   width: 92%;
   max-width: 360px;
+  max-height: 96vh;
+  overflow-y: auto;
   text-align: center;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
 }
 
 .neon-title {
-  font-size: 2rem;
+  font-size: 1.9rem;
   letter-spacing: 2px;
   color: #00f3ff;
   text-shadow: 0 0 12px #00f3ff;
@@ -43,16 +48,15 @@ body {
 
 .subtitle {
   color: #ff2a85;
-  font-size: 0.9rem;
+  font-size: 0.85rem;
   text-transform: uppercase;
   letter-spacing: 3px;
-  margin-top: -8px;
+  margin-top: -6px;
 }
 
 .avatar-preview-wrap {
   display: flex;
   justify-content: center;
-  margin: 4px 0;
 }
 
 #avatarPreview {
@@ -63,12 +67,12 @@ body {
 }
 
 input[type="text"] {
-  padding: 10px 14px;
+  padding: 10px 12px;
   border-radius: 10px;
   border: 1px solid #39447a;
   background: #0b0e20;
   color: #fff;
-  font-size: 1rem;
+  font-size: 0.95rem;
   text-align: center;
   outline: none;
 }
@@ -79,13 +83,13 @@ input[type="text"]:focus {
 
 /* BUTTONS */
 .btn {
-  padding: 11px 14px;
+  padding: 10px 14px;
   border: none;
   border-radius: 10px;
-  font-size: 0.95rem;
+  font-size: 0.92rem;
   font-weight: bold;
   cursor: pointer;
-  transition: transform 0.1s, box-shadow 0.2s;
+  transition: transform 0.1s;
   color: #fff;
 }
 
@@ -95,19 +99,18 @@ input[type="text"]:focus {
 
 .btn-cyan {
   background: #00a8b5;
-  box-shadow: 0 0 12px rgba(0, 243, 255, 0.4);
+  box-shadow: 0 0 12px rgba(0, 243, 255, 0.35);
 }
 
 .btn-pink {
   background: #d91b6b;
-  box-shadow: 0 0 12px rgba(255, 42, 133, 0.4);
+  box-shadow: 0 0 12px rgba(255, 42, 133, 0.35);
 }
 
 .btn-start {
   background: linear-gradient(90deg, #00f3ff, #ff2a85);
   color: #05060f;
-  font-size: 1.05rem;
-  margin-top: 6px;
+  font-size: 1rem;
 }
 
 .btn-small {
@@ -121,8 +124,8 @@ input[type="text"]:focus {
   cursor: not-allowed;
 }
 
-.voice-box {
-  background: rgba(0, 0, 0, 0.3);
+.voice-box, .mp-box {
+  background: rgba(0, 0, 0, 0.32);
   padding: 10px;
   border-radius: 12px;
   display: flex;
@@ -130,10 +133,17 @@ input[type="text"]:focus {
   gap: 8px;
 }
 
-.voice-controls {
+.voice-controls, .join-row {
   display: flex;
   gap: 8px;
   justify-content: center;
+}
+
+#roomCodeInput {
+  width: 55%;
+  text-transform: uppercase;
+  letter-spacing: 3px;
+  font-weight: bold;
 }
 
 select {
@@ -147,6 +157,7 @@ select {
 .status-text {
   font-size: 0.8rem;
   color: #9aa5d1;
+  min-height: 16px;
 }
 
 /* GAME SCREEN */
@@ -158,20 +169,57 @@ select {
 
 #hud {
   position: absolute;
-  top: 14px;
+  top: 10px;
   left: 50%;
   transform: translateX(-50%);
-  background: rgba(10, 14, 34, 0.8);
+  background: rgba(10, 14, 34, 0.85);
   border: 1px solid #00f3ff;
-  padding: 8px 16px;
+  padding: 6px 14px;
   border-radius: 12px;
   display: flex;
   align-items: center;
-  gap: 16px;
-  font-size: 0.9rem;
+  gap: 12px;
+  font-size: 0.85rem;
   z-index: 10;
+  white-space: nowrap;
+}
+
+.badge {
+  background: #ff2a85;
+  color: #fff;
+  padding: 4px 10px;
+  border-radius: 8px;
+  font-weight: bold;
+  letter-spacing: 2px;
+}
+
+.shove-btn {
+  position: absolute;
+  bottom: 24px;
+  right: 24px;
+  width: 86px;
+  height: 86px;
+  border-radius: 50%;
+  border: 3px solid #ff2a85;
+  background: rgba(217, 27, 107, 0.85);
+  color: #fff;
+  font-weight: bold;
+  font-size: 0.9rem;
+  box-shadow: 0 0 20px rgba(255, 42, 133, 0.6);
+  cursor: pointer;
+  z-index: 10;
+}
+
+.shove-btn:active {
+  transform: scale(0.92);
 }
 
 #arenaCanvas {
   display: block;
+}
+
+@media (max-width: 650px) {
+  .desktop-hint {
+    display: none;
+  }
 }
