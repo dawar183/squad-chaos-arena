@@ -13,7 +13,7 @@
   <!-- LOBBY SCREEN -->
   <div id="lobby" class="card">
     <h1 class="neon-title">BOMB TAG 3D</h1>
-    <p class="subtitle">Mega Parkour Edition</p>
+    <p class="subtitle">Sky City Edition</p>
 
     <div class="avatar-preview-wrap">
       <canvas id="avatarPreview" width="100" height="100"></canvas>
@@ -37,7 +37,6 @@
       <p id="recordStatus" class="status-text">No sound recorded yet</p>
     </div>
 
-    <!-- HOST / GAME SETTINGS -->
     <div class="settings-row">
       <label>💣 Timer:
         <select id="bombTimeSelect">
@@ -72,24 +71,18 @@
   <div id="gameScreen" class="hidden">
     <div id="hud">
       <span id="roomBadge" class="badge hidden">CODE: ----</span>
-      <span class="desktop-hint"><b>WASD</b> Move | <b>Drag/←→</b> Look | <b>SPACE</b> Jump | <b>SHIFT</b> Shove | <b>1/2/3</b> Emotes</span>
+      <span class="desktop-hint"><b>WASD</b> Move | <b>Drag</b> Look Sky/City | <b>SPACE</b> Jump | <b>SHIFT</b> Shove | <b>C</b> Drone</span>
+      <button id="droneBtn" class="btn btn-small">🛸 Drone</button>
       <button id="muteBtn" class="btn btn-small hidden">🎤 Mic On</button>
       <button id="restartBtn" class="btn btn-small hidden">🔄 New Round</button>
       <button id="backBtn" class="btn btn-small">⬅ Lobby</button>
     </div>
 
     <div id="bombHud">💣 Loading...</div>
-
-    <!-- Top-Left Live Minimap Radar -->
     <canvas id="minimap" width="136" height="136"></canvas>
-
-    <!-- Left Action / Kill Feed -->
     <div id="killFeed"></div>
-
-    <!-- Top-Right Live Scoreboard -->
     <div id="scoreboard"></div>
 
-    <!-- Mobile / Touch Controls -->
     <div id="mobilePad">
       <button class="pad-btn" data-dir="up">▲</button>
       <div class="pad-row">
