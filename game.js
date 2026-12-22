@@ -683,3 +683,553 @@ createRoomBtn.addEventListener("click", async () => {
           assignRandomBomb();
         }
         broadcast({ type: "profiles", profiles });
+        connectVoiceToPeers();
+      } else if (data.type === "input") {
+        remoteInputs[conn.peer] = data.input;
+      }
+    });
+
+    conn.on("close", () => {
+      delete connections[conn.peer];
+      delete state.players[conn.peer];
+      delete state.scores[conn.peer];
+      delete remoteInputs[conn.peer];
+      removeVoicePeer(conn.peer);
+      if (state.bombHolder === conn.peer) assignRandomBomb();
+    });
+  });
+
+  peer.on("error", () => (mpStatus.textContent = "❌ Connection error. Try again!"));
+});
+
+joinRoomBtn.addEventListener("click", async () => {
+  getAudioCtx();
+  const code = roomCodeInput.value.trim().toUpperCase();
+  if (code.length !== 4) {
+    mpStatus.textContent = "Enter a 4-letter Room Code!";
+    return;
+  }
+  mpStatus.textContent = "Starting mic & joining " + code + "...";
+  mode = "client";
+  await initVoiceChat();
+
+  peer = new Peer();
+  setupIncomingVoiceHandler();
+
+  peer.on("open", (id) => {
+    myId = id;
+    hostConn = peer.connect("squad-chaos-" + code);
+
+    hostConn.on("open", () => {
+      hostConn.send({ type: "join", profile: getMyProfile() });
+      roomBadge.textContent = "ROOM: " + code;
+      roomBadge.classList.remove("hidden");
+      restartBtn.classList.add("hidden");
+      enterArena();
+    });
+
+    hostConn.on("data", (data) => {
+      if (data.type === "profiles") {
+        Object.assign(profiles, data.profiles);
+        connectVoiceToPeers();
+      } else if (data.type === "state") {
+        state = data.state;
+      } else if (data.type === "sfx") {
+        playSFX(data.name);
+      } else if (data.type === "eliminated") {
+        spawnExplosion3D(data.x, data.y, data.z);
+        const prof = profiles[data.id];
+        if (prof && prof.audioData) playSoundData(prof.audioData, prof.voiceRate);
+      }
+    });
+
+    hostConn.on("close", () => {
+      alert("Host closed the room!");
+      leaveArena();
+    });
+  });
+
+  peer.on("error", () => (mpStatus.textContent = "❌ Room not found. Check the code!"));
+});
+
+soloBtn.addEventListener("click", () => {
+  getAudioCtx();
+  mode = "solo";
+  myId = "local";
+  profiles = {};
+  state.scores = {};
+  profiles[myId] = getMyProfile();
+
+  roomBadge.classList.add("hidden");
+  muteBtn.classList.add("hidden");
+  restartBtn.classList.remove("hidden");
+  enterArena();
+  resetRound();
+});
+
+restartBtn.addEventListener("click", () => {
+  if (mode !== "client") resetRound();
+});
+
+// --- 3D PARKOUR PHYSICS & BOMB TAG LOGIC (HOST / SOLO) ---
+function addPlayerToArena(id, name, isBot = false) {
+  const count = Object.keys(state.players).length;
+  const angle = (count * Math.PI * 2) / 6;
+  if (state.scores[id] === undefined) state.scores[id] = 0;
+
+  state.players[id] = {
+    id,
+    name,
+    x: Math.cos(angle) * 24,
+    y: 1,
+    z: Math.sin(angle) * 24,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+    yaw: 0,
+    grounded: false,
+    dashCooldown: 0,
+    passCooldown: 0,
+    speedTimer: 0,
+    tpCooldown: 0,
+    alive: true,
+    isBot,
+    color: COLORS[count % COLORS.length],
+  };
+}
+
+function assignRandomBomb() {
+  const alive = Object.values(state.players).filter((p) => p.alive);
+  if (alive.length < 2) {
+    state.bombHolder = null;
+    return;
+  }
+  const pick = alive[Math.floor(Math.random() * alive.length)];
+  state.bombHolder = pick.id;
+  state.bombTimer = 900; // 15 seconds
+}
+
+function resetRound() {
+  state.frameCount = 0;
+  state.banner = "";
+  state.roundOver = false;
+  state.bombHolder = null;
+  state.nextBombDelay = 0;
+  state.players = {};
+
+  if (mode === "solo") {
+    addPlayerToArena(myId, profiles[myId].name, false);
+    addPlayerToArena("bot1", "Bot Rex", true);
+    addPlayerToArena("bot2", "Bot Nova", true);
+    addPlayerToArena("bot3", "Bot Glitch", true);
+    assignRandomBomb();
+  } else if (mode === "host") {
+    addPlayerToArena(myId, profiles[myId].name, false);
+    Object.keys(connections).forEach((pid) => {
+      addPlayerToArena(pid, profiles[pid] ? profiles[pid].name : "Friend", false);
+    });
+    if (Object.keys(state.players).length >= 2) assignRandomBomb();
+  }
+}
+
+function applyPlayerInput(p, inp) {
+  if (!p || !p.alive || !inp) return;
+  const isHolder = state.bombHolder === p.id;
+  const baseSpeed = (isHolder ? 0.145 : 0.12) * (p.speedTimer > 0 ? 1.55 : 1);
+
+  p.vx += inp.mx * baseSpeed;
+  p.vz += inp.mz * baseSpeed;
+
+  if (Math.hypot(inp.mx, inp.mz) > 0.1) {
+    p.yaw = Math.atan2(inp.mx, inp.mz);
+  }
+
+  if (inp.jump && p.grounded) {
+    p.vy = 0.56;
+    p.grounded = false;
+    triggerSFX("jump");
+  }
+
+  if (inp.dash && p.dashCooldown <= 0) {
+    const dx = Math.sin(p.yaw);
+    const dz = Math.cos(p.yaw);
+    p.vx += dx * 0.95;
+    p.vz += dz * 0.95;
+    p.dashCooldown = 55;
+    triggerSFX("dash");
+  }
+}
+
+function updateHostPhysics() {
+  state.frameCount++;
+  const playerList = Object.values(state.players);
+
+  // Move the 2 Laser Gates back and forth
+  state.lasers[0].x = Math.sin(state.frameCount * 0.03) * 26;
+  state.lasers[1].x = -Math.sin(state.frameCount * 0.03) * 26;
+
+  // Apply Host input
+  applyPlayerInput(state.players[myId], getMyInput());
+
+  // Apply Friends' inputs
+  Object.entries(remoteInputs).forEach(([pid, inp]) => {
+    applyPlayerInput(state.players[pid], inp);
+    inp.jump = false;
+    inp.dash = false;
+  });
+
+  // Update AI Bots (Solo Mode)
+  const holder = state.players[state.bombHolder];
+  playerList.forEach((bot) => {
+    if (!bot.isBot || !bot.alive) return;
+    let tx = 0, tz = 0;
+
+    if (state.bombHolder === bot.id) {
+      // Bot has bomb -> chase nearest alive player!
+      let bestDist = 9999;
+      playerList.forEach((other) => {
+        if (other.id === bot.id || !other.alive) return;
+        const d = Math.hypot(other.x - bot.x, other.z - bot.z);
+        if (d < bestDist) {
+          bestDist = d;
+          tx = other.x - bot.x;
+          tz = other.z - bot.z;
+        }
+      });
+    } else if (holder && holder.alive) {
+      // Run away from the bomb holder!
+      tx = bot.x - holder.x;
+      tz = bot.z - holder.z;
+      if (Math.hypot(bot.x, bot.z) > 40) {
+        tx -= bot.x * 0.08;
+        tz -= bot.z * 0.08;
+      }
+    }
+
+    const mag = Math.hypot(tx, tz) || 1;
+    applyPlayerInput(bot, {
+      mx: (tx / mag) * 0.85,
+      mz: (tz / mag) * 0.85,
+      jump: bot.grounded && Math.random() < 0.015,
+      dash: false,
+    });
+  });
+
+  // Integrate Movement, Gravity, Platforms, Jump Pads, Speed Strips, Teleporters & Lasers
+  playerList.forEach((p) => {
+    if (!p.alive) return;
+
+    p.vx *= 0.84;
+    p.vz *= 0.84;
+    p.vy -= 0.026; // Gravity
+
+    const prevY = p.y;
+    p.x += p.vx;
+    p.y += p.vy;
+    p.z += p.vz;
+
+    if (p.dashCooldown > 0) p.dashCooldown--;
+    if (p.passCooldown > 0) p.passCooldown--;
+    if (p.speedTimer > 0) p.speedTimer--;
+    if (p.tpCooldown > 0) p.tpCooldown--;
+
+    // Keep inside outer neon walls
+    p.x = Math.max(-ARENA_HALF + 1.5, Math.min(ARENA_HALF - 1.5, p.x));
+    p.z = Math.max(-ARENA_HALF + 1.5, Math.min(ARENA_HALF - 1.5, p.z));
+
+    p.grounded = false;
+
+    // Ground floor collision
+    if (p.y <= 0) {
+      p.y = 0;
+      p.vy = 0;
+      p.grounded = true;
+    }
+
+    // Platform / Rooftop collisions
+    for (const plat of PLATFORMS) {
+      const halfW = plat.w / 2 + 0.7;
+      const halfD = plat.d / 2 + 0.7;
+      const topY = plat.y + plat.h;
+
+      if (Math.abs(p.x - plat.x) < halfW && Math.abs(p.z - plat.z) < halfD) {
+        // Landing on top of rooftop/bridge
+        if (prevY >= topY - 0.6 && p.y <= topY && p.vy <= 0) {
+          p.y = topY;
+          p.vy = 0;
+          p.grounded = true;
+        } else if (p.y < topY - 0.4 && p.y + 3.2 > plat.y) {
+          // Push out of side walls
+          const dx = p.x - plat.x;
+          const dz = p.z - plat.z;
+          const penX = halfW - Math.abs(dx);
+          const penZ = halfD - Math.abs(dz);
+          if (penX < penZ) {
+            p.x += dx > 0 ? penX : -penX;
+            p.vx = 0;
+          } else {
+            p.z += dz > 0 ? penZ : -penZ;
+            p.vz = 0;
+          }
+        }
+      }
+    }
+
+    // Jump Pads
+    for (const pad of JUMP_PADS) {
+      if (Math.hypot(p.x - pad.x, p.z - pad.z) < pad.r && Math.abs(p.y - pad.y) < 1.2) {
+        p.vy = pad.power;
+        p.grounded = false;
+        triggerSFX("pad");
+      }
+    }
+
+    // Speed Boost Strips
+    for (const s of SPEED_STRIPS) {
+      if (p.y < 1 && Math.abs(p.x - s.x) < s.w / 2 && Math.abs(p.z - s.z) < s.d / 2) {
+        p.speedTimer = 90;
+      }
+    }
+
+    // Teleporters
+    if (p.tpCooldown <= 0) {
+      for (const tp of TELEPORTERS) {
+        if (Math.hypot(p.x - tp.x, p.z - tp.z) < tp.r && Math.abs(p.y - tp.y) < 1.5) {
+          p.x = tp.targetX;
+          p.y = tp.targetY;
+          p.z = tp.targetZ;
+          p.tpCooldown = 120; // 2s cooldown
+          triggerSFX("teleport");
+          break;
+        }
+      }
+    }
+
+    // Moving Pink Laser Gates
+    state.lasers.forEach((l) => {
+      if (Math.abs(p.x - l.x) < 11.5 && Math.abs(p.z - l.z) < 1.3 && Math.abs(p.y - l.y) < 1.8) {
+        p.vz += p.z > l.z ? 0.9 : -0.9;
+        p.vy = 0.25;
+        triggerSFX("zap");
+      }
+    });
+  });
+
+  // Player-to-Player Shoving & Bomb Passing!
+  for (let i = 0; i < playerList.length; i++) {
+    for (let j = i + 1; j < playerList.length; j++) {
+      const a = playerList[i];
+      const b = playerList[j];
+      if (!a.alive || !b.alive) continue;
+
+      const dx = b.x - a.x;
+      const dz = b.z - a.z;
+      const dy = Math.abs(b.y - a.y);
+      const dist = Math.hypot(dx, dz);
+
+      if (dist < 2.2 && dy < 2.5 && dist > 0.01) {
+        const nx = dx / dist;
+        const nz = dz / dist;
+        const push = (a.dashCooldown > 40 || b.dashCooldown > 40) ? 0.85 : 0.35;
+
+        b.vx += nx * push;
+        b.vz += nz * push;
+        a.vx -= nx * push;
+        a.vz -= nz * push;
+
+        // Pass the Bomb!
+        if (state.bombHolder === a.id && a.passCooldown <= 0) {
+          state.bombHolder = b.id;
+          b.passCooldown = 50;
+          triggerSFX("pass");
+        } else if (state.bombHolder === b.id && b.passCooldown <= 0) {
+          state.bombHolder = a.id;
+          a.passCooldown = 50;
+          triggerSFX("pass");
+        }
+      }
+    }
+  }
+
+  // Bomb Countdown & Explosion
+  if (state.bombHolder && !state.roundOver) {
+    state.bombTimer--;
+    if (state.bombTimer <= 0) {
+      const victim = state.players[state.bombHolder];
+      if (victim) {
+        victim.alive = false;
+        spawnExplosion3D(victim.x, victim.y, victim.z);
+        triggerSFX("boom");
+        const prof = profiles[victim.id];
+        if (prof && prof.audioData) playSoundData(prof.audioData, prof.voiceRate);
+        if (mode === "host") {
+          broadcast({ type: "eliminated", id: victim.id, x: victim.x, y: victim.y, z: victim.z });
+        }
+      }
+      state.bombHolder = null;
+      state.nextBombDelay = 100; // 1.6s pause before next bomb
+    }
+  } else if (state.nextBombDelay > 0 && !state.roundOver) {
+    state.nextBombDelay--;
+    if (state.nextBombDelay === 0) assignRandomBomb();
+  }
+
+  // Check Winner
+  const alive = playerList.filter((p) => p.alive);
+  if (!state.roundOver && playerList.length >= 2 && alive.length === 1) {
+    const winner = alive[0];
+    state.scores[winner.id] = (state.scores[winner.id] || 0) + 1;
+    state.banner = `🏆 ${winner.name} WINS!`;
+    state.roundOver = true;
+    state.bombHolder = null;
+    triggerSFX("win");
+  }
+
+  if (mode === "host" && state.frameCount % 2 === 0) {
+    broadcast({ type: "state", state });
+  }
+}
+
+// --- 3D RENDERING & HUD SYNC ---
+function updateScoreboardHTML(playerList) {
+  const sorted = [...playerList].sort(
+    (a, b) => (state.scores[b.id] || 0) - (state.scores[a.id] || 0)
+  );
+  const topScore = sorted.length ? state.scores[sorted[0].id] || 0 : 0;
+
+  let html = `<div class="sb-title">🏆 SCOREBOARD</div>`;
+  sorted.forEach((p) => {
+    const wins = state.scores[p.id] || 0;
+    const crown = topScore > 0 && wins === topScore ? "👑 " : "";
+    const icon = !p.alive ? "💀" : state.bombHolder === p.id ? "💣" : "🟢";
+    html += `<div class="sb-row"><span>${icon} ${crown}${p.name.slice(0, 9)}</span><span class="sb-wins">${wins}W</span></div>`;
+  });
+  scoreboardEl.innerHTML = html;
+}
+
+function render3D() {
+  const playerList = Object.values(state.players);
+
+  // Sync moving lasers
+  if (state.lasers && laserMeshes.length === 2) {
+    laserMeshes[0].position.set(state.lasers[0].x, state.lasers[0].y, state.lasers[0].z);
+    laserMeshes[1].position.set(state.lasers[1].x, state.lasers[1].y, state.lasers[1].z);
+  }
+
+  // Sync 3D Player Meshes
+  const activeIds = new Set(Object.keys(state.players));
+  Object.keys(playerMeshes).forEach((pid) => {
+    if (!activeIds.has(pid)) {
+      scene.remove(playerMeshes[pid].group);
+      delete playerMeshes[pid];
+    }
+  });
+
+  playerList.forEach((p) => {
+    const prof = profiles[p.id];
+    const currentAvatar = prof ? prof.avatarData : null;
+
+    if (!playerMeshes[p.id] || playerMeshes[p.id].avatarData !== currentAvatar) {
+      if (playerMeshes[p.id]) scene.remove(playerMeshes[p.id].group);
+      playerMeshes[p.id] = createPlayerMesh(p);
+    }
+
+    const pm = playerMeshes[p.id];
+    pm.group.visible = p.alive;
+    if (!p.alive) return;
+
+    pm.group.position.set(p.x, p.y, p.z);
+    pm.group.rotation.y = p.yaw;
+
+    const hasBomb = state.bombHolder === p.id;
+    pm.bombGroup.visible = hasBomb;
+    if (hasBomb) {
+      const pulse = 1 + Math.sin(state.frameCount * 0.3) * 0.22;
+      pm.bombGroup.scale.set(pulse, pulse, pulse);
+    }
+  });
+
+  // Update Explosion Particles
+  for (let i = explosionParticles.length - 1; i >= 0; i--) {
+    const ep = explosionParticles[i];
+    ep.mesh.position.x += ep.vx;
+    ep.mesh.position.y += ep.vy;
+    ep.mesh.position.z += ep.vz;
+    ep.vy -= 0.035;
+    ep.life--;
+    if (ep.life <= 0) {
+      scene.remove(ep.mesh);
+      explosionParticles.splice(i, 1);
+    }
+  }
+
+  // 3rd-Person Camera Follow (tracks you, or spectates an alive friend if you exploded!)
+  let camTarget = state.players[myId];
+  if (!camTarget || !camTarget.alive) {
+    camTarget = playerList.find((p) => p.alive) || { x: 0, y: 6, z: 0 };
+  }
+
+  const camDist = 14;
+  const camHeight = 7.5;
+  const desiredX = camTarget.x + Math.sin(cameraYaw) * camDist;
+  const desiredY = camTarget.y + camHeight;
+  const desiredZ = camTarget.z + Math.cos(cameraYaw) * camDist;
+
+  camera.position.lerp(new THREE.Vector3(desiredX, desiredY, desiredZ), 0.14);
+  camera.lookAt(camTarget.x, camTarget.y + 2.5, camTarget.z);
+
+  // Update Bomb Banner HUD
+  if (state.banner) {
+    bombHud.textContent = state.banner;
+  } else if (playerList.length < 2) {
+    bombHud.textContent = "⏳ Waiting for friends to join...";
+  } else if (state.bombHolder && state.players[state.bombHolder]) {
+    const secs = Math.max(0, Math.ceil(state.bombTimer / 60));
+    const holderName = state.players[state.bombHolder].name;
+    bombHud.textContent = `💣 ${holderName} has the bomb! (${secs}s)`;
+  } else {
+    bombHud.textContent = "💣 Picking next bomb...";
+  }
+
+  if (state.frameCount % 10 === 0) updateScoreboardHTML(playerList);
+
+  renderer.render(scene, camera);
+}
+
+function gameLoop() {
+  if (mode === "client") {
+    if (hostConn && hostConn.open) {
+      hostConn.send({ type: "input", input: getMyInput() });
+    }
+  } else {
+    updateHostPhysics();
+  }
+
+  render3D();
+  animationId = requestAnimationFrame(gameLoop);
+}
+
+// --- SCREEN MANAGEMENT ---
+function enterArena() {
+  mpStatus.textContent = "";
+  lobby.classList.add("hidden");
+  gameScreen.classList.remove("hidden");
+  init3DScene();
+  gameLoop();
+}
+
+function leaveArena() {
+  cancelAnimationFrame(animationId);
+  stopVoiceChat();
+  if (peer) {
+    peer.destroy();
+    peer = null;
+  }
+  connections = {};
+  hostConn = null;
+  state.scores = {};
+  gameScreen.classList.add("hidden");
+  lobby.classList.remove("hidden");
+}
+
+backBtn.addEventListener("click", leaveArena);
