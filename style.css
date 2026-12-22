@@ -28,19 +28,19 @@ body {
   border: 2px solid #00f3ff;
   box-shadow: 0 0 25px rgba(0, 243, 255, 0.35);
   border-radius: 18px;
-  padding: 20px;
+  padding: 18px;
   width: 92%;
-  max-width: 360px;
+  max-width: 365px;
   max-height: 96vh;
   overflow-y: auto;
   text-align: center;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 9px;
 }
 
 .neon-title {
-  font-size: 1.9rem;
+  font-size: 1.85rem;
   letter-spacing: 2px;
   color: #00f3ff;
   text-shadow: 0 0 12px #00f3ff;
@@ -48,7 +48,7 @@ body {
 
 .subtitle {
   color: #ff2a85;
-  font-size: 0.85rem;
+  font-size: 0.82rem;
   text-transform: uppercase;
   letter-spacing: 3px;
   margin-top: -6px;
@@ -67,7 +67,7 @@ body {
 }
 
 input[type="text"] {
-  padding: 10px 12px;
+  padding: 9px 12px;
   border-radius: 10px;
   border: 1px solid #39447a;
   background: #0b0e20;
@@ -82,10 +82,10 @@ input[type="text"]:focus {
 }
 
 .btn {
-  padding: 10px 14px;
+  padding: 9px 14px;
   border: none;
   border-radius: 10px;
-  font-size: 0.92rem;
+  font-size: 0.9rem;
   font-weight: bold;
   cursor: pointer;
   transition: transform 0.1s;
@@ -109,7 +109,7 @@ input[type="text"]:focus {
 .btn-start {
   background: linear-gradient(90deg, #00f3ff, #ff2a85);
   color: #05060f;
-  font-size: 1rem;
+  font-size: 0.98rem;
 }
 
 .btn-small {
@@ -125,17 +125,26 @@ input[type="text"]:focus {
 
 .voice-box, .mp-box {
   background: rgba(0, 0, 0, 0.32);
-  padding: 10px;
+  padding: 9px;
   border-radius: 12px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 7px;
 }
 
-.voice-controls, .join-row {
+.voice-controls, .join-row, .settings-row {
   display: flex;
   gap: 8px;
   justify-content: center;
+  align-items: center;
+  font-size: 0.85rem;
+}
+
+.settings-row {
+  background: rgba(0, 0, 0, 0.25);
+  padding: 7px;
+  border-radius: 10px;
+  justify-content: space-around;
 }
 
 #roomCodeInput {
@@ -150,13 +159,13 @@ select {
   color: #fff;
   border: 1px solid #39447a;
   border-radius: 8px;
-  padding: 6px 10px;
+  padding: 5px 8px;
 }
 
 .status-text {
-  font-size: 0.8rem;
+  font-size: 0.78rem;
   color: #9aa5d1;
-  min-height: 16px;
+  min-height: 15px;
 }
 
 /* 3D GAME SCREEN */
@@ -188,7 +197,7 @@ select {
   display: flex;
   align-items: center;
   gap: 10px;
-  font-size: 0.82rem;
+  font-size: 0.8rem;
   z-index: 20;
   white-space: nowrap;
 }
@@ -204,19 +213,54 @@ select {
 
 #bombHud {
   position: absolute;
-  top: 58px;
+  top: 56px;
   left: 50%;
   transform: translateX(-50%);
   background: rgba(15, 10, 30, 0.88);
   border: 2px solid #ff2a85;
   box-shadow: 0 0 18px rgba(255, 42, 133, 0.5);
-  padding: 8px 20px;
+  padding: 7px 18px;
   border-radius: 14px;
-  font-size: 1.1rem;
+  font-size: 1.05rem;
   font-weight: bold;
   z-index: 20;
   text-align: center;
   pointer-events: none;
+}
+
+/* MINIMAP RADAR */
+#minimap {
+  position: absolute;
+  top: 62px;
+  left: 14px;
+  border-radius: 14px;
+  border: 2px solid #00f3ff;
+  background: rgba(6, 10, 26, 0.82);
+  box-shadow: 0 0 14px rgba(0, 243, 255, 0.3);
+  z-index: 20;
+  pointer-events: none;
+}
+
+/* KILL / ACTION FEED */
+#killFeed {
+  position: absolute;
+  top: 208px;
+  left: 14px;
+  width: 225px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  z-index: 20;
+  pointer-events: none;
+}
+
+.feed-item {
+  background: rgba(10, 14, 34, 0.78);
+  border-left: 3px solid #ff2a85;
+  padding: 5px 9px;
+  border-radius: 6px;
+  font-size: 0.78rem;
+  color: #e6ecff;
 }
 
 #scoreboard {
@@ -288,7 +332,7 @@ select {
   box-shadow: 0 0 16px rgba(255, 42, 133, 0.55);
 }
 
-/* MOBILE D-PAD (Shows on touch/small screens) */
+/* MOBILE D-PAD */
 #mobilePad {
   position: absolute;
   bottom: 24px;
@@ -323,9 +367,17 @@ select {
   #mobilePad {
     display: flex;
   }
+  #minimap {
+    width: 96px;
+    height: 96px;
+    top: 108px;
+  }
+  #killFeed {
+    display: none;
+  }
   #scoreboard {
-    width: 150px;
+    width: 145px;
     font-size: 0.74rem;
-    top: 112px;
+    top: 108px;
   }
 }
