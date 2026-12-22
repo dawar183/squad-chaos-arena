@@ -22,6 +22,7 @@ const mpStatus = document.getElementById("mpStatus");
 const soloBtn = document.getElementById("soloBtn");
 
 const roomBadge = document.getElementById("roomBadge");
+const droneBtn = document.getElementById("droneBtn");
 const muteBtn = document.getElementById("muteBtn");
 const restartBtn = document.getElementById("restartBtn");
 const backBtn = document.getElementById("backBtn");
@@ -259,7 +260,7 @@ muteBtn.addEventListener("click", () => {
   muteBtn.style.background = isMuted ? "#d91b6b" : "#00a8b5";
 });
 
-// --- HUGE 180x180 3D PARKOUR MAP DEFINITION ---
+// --- HUGE 180x180 FLOATING SKY-ARENA DEFINITION ---
 const ARENA_HALF = 90;
 const COLORS = [0x00f3ff, 0xff9900, 0xa855f7, 0x22c55e, 0xfacc15, 0xff2a85];
 
@@ -343,7 +344,7 @@ const POWERUP_TYPES = [
   { type: "jump", color: 0x22c55e, label: "🚀 Super Jump" },
 ];
 
-// --- THREE.JS 3D ENGINE + VISUAL OVERHAUL ---
+// --- THREE.JS 3D ENGINE + SKY DOME + CITY BELOW ---
 let scene, camera, renderer;
 let playerMeshes = {};
 let laserMeshes = [];
@@ -351,19 +352,142 @@ let tileMeshes = [];
 let powerupMeshes = {};
 let skyRings = [];
 let starField = null;
+let cityTraffic = [];
 let bombLight = null;
 let trailParticles = [];
 let explosionParticles = [];
 let screenShake = 0;
 
+function createSkyTexture() {
+  const c = document.createElement("canvas");
+  c.width = 512;
+  c.height = 512;
+  const cx = c.getContext("2d");
+
+  // Rich twilight-cyberpunk vertical gradient
+  const grad = cx.createLinearGradient(0, 0, 0, 512);
+  grad.addColorStop(0.0, "#030512"); // Deep space zenith
+  grad.addColorStop(0.28, "#0e133b"); // Midnight indigo
+  grad.addColorStop(0.46, "#3b175c"); // Vibrant violet
+  grad.addColorStop(0.55, "#c92a76"); // Glowing magenta horizon
+  grad.addColorStop(0.62, "#ff7b3a"); // Sunset orange glow
+  grad.addColorStop(0.75, "#151233"); // Below horizon city haze
+  grad.addColorStop(1.0, "#050714");
+  cx.fillStyle = grad;
+  cx.fillRect(0, 0, 512, 512);
+
+  // Soft glowing aurora/nebula clouds in the upper sky
+  for (let i = 0; i < 35; i++) {
+    const x = Math.random() * 512;
+    const y = 70 + Math.random() * 190;
+    const r = 30 + Math.random() * 65;
+    const cg = cx.createRadialGradient(x, y, 2, x, y, r);
+    cg.addColorStop(0, i % 2 === 0 ? "rgba(0, 243, 255, 0.14)" : "rgba(255, 42, 133, 0.14)");
+    cg.addColorStop(1, "rgba(0, 0, 0, 0)");
+    cx.fillStyle = cg;
+    cx.beginPath();
+    cx.arc(x, y, r, 0, Math.PI * 2);
+    cx.fill();
+  }
+  return new THREE.CanvasTexture(c);
+}
+
+function createWindowTexture() {
+  const c = document.createElement("canvas");
+  c.width = 128;
+  c.height = 256;
+  const cx = c.getContext("2d");
+  cx.fillStyle = "#0b1026";
+  cx.fillRect(0, 0, 128, 256);
+
+  const winColors = ["#00f3ff", "#ff2a85", "#facc15", "#a855f7", "#ffffff"];
+  for (let y = 8; y < 248; y += 14) {
+    for (let x = 8; x < 120; x += 14) {
+      if (Math.random() < 0.48) {
+        cx.fillStyle = winColors[Math.floor(Math.random() * winColors.length)];
+        cx.fillRect(x, y, 8, 8);
+      }
+    }
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  return tex;
+}
+
+function buildCityBelow() {
+  const CITY_Y = -95;
+
+  // Vast city ground plane
+  const cityGround = new THREE.Mesh(
+    new THREE.PlaneGeometry(900, 900),
+    new THREE.MeshBasicMaterial({ color: 0x050714 })
+  );
+  cityGround.rotation.x = -Math.PI / 2;
+  cityGround.position.y = CITY_Y;
+  scene.add(cityGround);
+
+  // Glowing neon street grid far below
+  const cityGrid = new THREE.GridHelper(700, 40, 0xff2a85, 0x161b40);
+  cityGrid.position.y = CITY_Y + 0.3;
+  scene.add(cityGrid);
+
+  // Procedural Skyscrapers with lit windows
+  const winTex = createWindowTexture();
+  const bldgMat = new THREE.MeshBasicMaterial({ map: winTex });
+  const roofColors = [0x00f3ff, 0xff2a85, 0xa855f7];
+
+  for (let i = 0; i < 130; i++) {
+    const bx = (Math.random() - 0.5) * 620;
+    const bz = (Math.random() - 0.5) * 620;
+    const bw = 10 + Math.random() * 18;
+    const bd = 10 + Math.random() * 18;
+    const bh = 16 + Math.random() * 48; // Tops reach at most y = -31 (well below arena!)
+
+    const bldg = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bd), bldgMat);
+    bldg.position.set(bx, CITY_Y + bh / 2, bz);
+    scene.add(bldg);
+
+    // Glowing neon roof trim on taller towers
+    if (bh > 36) {
+      const cap = new THREE.Mesh(
+        new THREE.BoxGeometry(bw + 0.5, 0.8, bd + 0.5),
+        new THREE.MeshBasicMaterial({ color: roofColors[i % roofColors.length] })
+      );
+      cap.position.set(bx, CITY_Y + bh + 0.4, bz);
+      scene.add(cap);
+    }
+  }
+
+  // Moving neon traffic streaks across the city highways
+  cityTraffic = [];
+  for (let i = 0; i < 28; i++) {
+    const alongX = i % 2 === 0;
+    const car = new THREE.Mesh(
+      new THREE.BoxGeometry(alongX ? 7 : 1.4, 0.8, alongX ? 1.4 : 7),
+      new THREE.MeshBasicMaterial({ color: alongX ? 0x00f3ff : 0xff2a85 })
+    );
+    car.position.set(
+      (Math.random() - 0.5) * 520,
+      CITY_Y + 1.5,
+      (Math.random() - 0.5) * 520
+    );
+    scene.add(car);
+    cityTraffic.push({
+      mesh: car,
+      alongX,
+      speed: (Math.random() * 0.9 + 0.5) * (Math.random() < 0.5 ? 1 : -1),
+    });
+  }
+}
+
 function init3DScene() {
   if (renderer) return;
 
   scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x050612);
-  scene.fog = new THREE.FogExp2(0x07091c, 0.0042);
+  scene.fog = new THREE.FogExp2(0x140d2b, 0.0018);
 
-  camera = new THREE.PerspectiveCamera(65, window.innerWidth / window.innerHeight, 0.1, 450);
+  camera = new THREE.PerspectiveCamera(65, window.innerWidth / window.innerHeight, 0.1, 1100);
 
   renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setSize(window.innerWidth, window.innerHeight);
@@ -371,72 +495,110 @@ function init3DScene() {
   arenaContainer.innerHTML = "";
   arenaContainer.appendChild(renderer.domElement);
 
-  // Atmospheric Lighting
-  scene.add(new THREE.AmbientLight(0xffffff, 0.72));
+  // Lighting
+  scene.add(new THREE.AmbientLight(0xffffff, 0.78));
   const dirLight = new THREE.DirectionalLight(0x00f3ff, 0.85);
-  dirLight.position.set(50, 90, 40);
+  dirLight.position.set(50, 100, 40);
   scene.add(dirLight);
 
-  const pinkLight = new THREE.PointLight(0xff2a85, 1.0, 200);
-  pinkLight.position.set(0, 40, 0);
+  const pinkLight = new THREE.PointLight(0xff2a85, 1.0, 220);
+  pinkLight.position.set(0, 45, 0);
   scene.add(pinkLight);
 
-  // Dynamic Red Light that follows the Bomb Holder!
   bombLight = new THREE.PointLight(0xff1e42, 0, 32);
   scene.add(bombLight);
 
-  // 1. 3D STARFIELD SKYBOX
-  const starCount = 1200;
+  // 1. BEAUTIFUL GRADIENT SKY DOME
+  const skyDome = new THREE.Mesh(
+    new THREE.SphereGeometry(520, 32, 24),
+    new THREE.MeshBasicMaterial({ map: createSkyTexture(), side: THREE.BackSide, fog: false })
+  );
+  scene.add(skyDome);
+
+  // 2. 3D STARFIELD
+  const starCount = 1400;
   const starPos = new Float32Array(starCount * 3);
   for (let i = 0; i < starCount; i++) {
-    starPos[i * 3] = (Math.random() - 0.5) * 420;
-    starPos[i * 3 + 1] = Math.random() * 140 + 18;
-    starPos[i * 3 + 2] = (Math.random() - 0.5) * 420;
+    starPos[i * 3] = (Math.random() - 0.5) * 700;
+    starPos[i * 3 + 1] = Math.random() * 240 + 25;
+    starPos[i * 3 + 2] = (Math.random() - 0.5) * 700;
   }
   const starGeo = new THREE.BufferGeometry();
   starGeo.setAttribute("position", new THREE.BufferAttribute(starPos, 3));
   starField = new THREE.Points(
     starGeo,
-    new THREE.PointsMaterial({ color: 0x9eeeff, size: 0.85, transparent: true, opacity: 0.85 })
+    new THREE.PointsMaterial({ color: 0xffffff, size: 1.1, transparent: true, opacity: 0.9, fog: false })
   );
   scene.add(starField);
 
-  // 2. RETRO SYNTHWAVE SUN ON THE HORIZON
+  // 3. SYNTHWAVE SUN ON HORIZON
   const sun = new THREE.Mesh(
-    new THREE.CircleGeometry(36, 32),
-    new THREE.MeshBasicMaterial({ color: 0xff2a85, fog: false })
+    new THREE.CircleGeometry(52, 36),
+    new THREE.MeshBasicMaterial({ color: 0xff4d88, fog: false })
   );
-  sun.position.set(0, 42, -210);
+  sun.position.set(0, 58, -360);
   scene.add(sun);
 
   const sunHalo = new THREE.Mesh(
-    new THREE.RingGeometry(36, 44, 32),
-    new THREE.MeshBasicMaterial({ color: 0xff9900, transparent: true, opacity: 0.35, fog: false })
+    new THREE.RingGeometry(52, 66, 36),
+    new THREE.MeshBasicMaterial({ color: 0xffaa33, transparent: true, opacity: 0.35, fog: false })
   );
-  sunHalo.position.set(0, 42, -211);
+  sunHalo.position.set(0, 58, -361);
   scene.add(sunHalo);
 
-  // 3. GIANT ROTATING HOLOGRAPHIC SKY RINGS
+  // 4. GIANT ROTATING HOLOGRAPHIC SKY RINGS
   skyRings = [];
   const ring1 = new THREE.Mesh(
-    new THREE.TorusGeometry(62, 0.45, 10, 64),
+    new THREE.TorusGeometry(68, 0.5, 10, 64),
     new THREE.MeshBasicMaterial({ color: 0x00f3ff, transparent: true, opacity: 0.35 })
   );
-  ring1.position.y = 48;
+  ring1.position.y = 54;
   ring1.rotation.x = Math.PI / 2.2;
   scene.add(ring1);
   skyRings.push(ring1);
 
   const ring2 = new THREE.Mesh(
-    new THREE.TorusGeometry(44, 0.35, 10, 48),
-    new THREE.MeshBasicMaterial({ color: 0xff2a85, transparent: true, opacity: 0.4 })
+    new THREE.TorusGeometry(48, 0.4, 10, 48),
+    new THREE.MeshBasicMaterial({ color: 0xff2a85, transparent: true, opacity: 0.42 })
   );
-  ring2.position.y = 48;
+  ring2.position.y = 54;
   ring2.rotation.x = Math.PI / 1.8;
   scene.add(ring2);
   skyRings.push(ring2);
 
-  // 4. SKYLINE LIGHT BEACONS ON THE 4 OUTER TOWERS
+  // 5. BUILD THE CYBERPUNK CITY BELOW!
+  buildCityBelow();
+
+  // 6. FLOATING SKY-ARENA DECK (Thick hovering platform + underside thrusters!)
+  const deckGeo = new THREE.BoxGeometry(ARENA_HALF * 2, 4.5, ARENA_HALF * 2);
+  const deckMat = new THREE.MeshStandardMaterial({ color: 0x0a0f26, roughness: 0.6, metalness: 0.35 });
+  const deck = new THREE.Mesh(deckGeo, deckMat);
+  deck.position.y = -2.25;
+  scene.add(deck);
+
+  const deckEdges = new THREE.LineSegments(
+    new THREE.EdgesGeometry(deckGeo),
+    new THREE.LineBasicMaterial({ color: 0x00f3ff })
+  );
+  deck.add(deckEdges);
+
+  // Glowing Cyan Underside Thrusters (Visible in Drone Mode!)
+  [
+    [-65, -65],
+    [65, -65],
+    [-65, 65],
+    [65, 65],
+    [0, 0],
+  ].forEach(([tx, tz]) => {
+    const thruster = new THREE.Mesh(
+      new THREE.CylinderGeometry(8, 3, 12, 16),
+      new THREE.MeshBasicMaterial({ color: 0x00f3ff, transparent: true, opacity: 0.55 })
+    );
+    thruster.position.set(tx, -10, tz);
+    scene.add(thruster);
+  });
+
+  // Outer Tower Light Beacons
   [
     [-72, -72],
     [72, -72],
@@ -445,24 +607,11 @@ function init3DScene() {
   ].forEach(([bx, bz]) => {
     const beam = new THREE.Mesh(
       new THREE.CylinderGeometry(0.6, 2.2, 110, 12, 1, true),
-      new THREE.MeshBasicMaterial({
-        color: 0xa855f7,
-        transparent: true,
-        opacity: 0.14,
-        side: THREE.DoubleSide,
-      })
+      new THREE.MeshBasicMaterial({ color: 0xa855f7, transparent: true, opacity: 0.14, side: THREE.DoubleSide })
     );
     beam.position.set(bx, 64, bz);
     scene.add(beam);
   });
-
-  // Floor & Glowing Grid
-  const floor = new THREE.Mesh(
-    new THREE.PlaneGeometry(ARENA_HALF * 2, ARENA_HALF * 2),
-    new THREE.MeshStandardMaterial({ color: 0x090c1f, roughness: 0.65, metalness: 0.25 })
-  );
-  floor.rotation.x = -Math.PI / 2;
-  scene.add(floor);
 
   const grid = new THREE.GridHelper(ARENA_HALF * 2, 48, 0xff2a85, 0x16204a);
   grid.position.y = 0.05;
@@ -471,10 +620,10 @@ function init3DScene() {
   const wallMat = new THREE.MeshBasicMaterial({
     color: 0x00f3ff,
     transparent: true,
-    opacity: 0.14,
+    opacity: 0.12,
     side: THREE.DoubleSide,
   });
-  const wallH = 14;
+  const wallH = 10;
   const wallLen = ARENA_HALF * 2;
   [
     [0, wallH / 2, -ARENA_HALF, 0],
@@ -495,11 +644,12 @@ function init3DScene() {
     mesh.position.set(p.x, p.y + p.h / 2, p.z);
     scene.add(mesh);
 
-    const line = new THREE.LineSegments(
-      new THREE.EdgesGeometry(geo),
-      new THREE.LineBasicMaterial({ color: 0x00f3ff })
+    mesh.add(
+      new THREE.LineSegments(
+        new THREE.EdgesGeometry(geo),
+        new THREE.LineBasicMaterial({ color: 0x00f3ff })
+      )
     );
-    mesh.add(line);
   });
 
   tileMeshes = [];
@@ -577,7 +727,7 @@ function createNameSprite(name) {
   return sprite;
 }
 
-// --- 3D HUMANOID CHARACTER WITH FRIEND'S FACE + GROUND SHADOW ---
+// --- 3D HUMANOID CHARACTER ---
 function createPlayerMesh(p) {
   const group = new THREE.Group();
 
@@ -587,7 +737,6 @@ function createPlayerMesh(p) {
   const shoeMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5, transparent: true });
   const mats = [shirtMat, pantsMat, skinMat, shoeMat];
 
-  // Ground shadow circle (makes jumping landings super easy to judge)
   const shadow = new THREE.Mesh(
     new THREE.CircleGeometry(0.95, 16),
     new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.42 })
@@ -731,7 +880,7 @@ function spawnExplosion3D(x, y, z) {
   }
 }
 
-// --- MULTIPLAYER & GAME STATE ---
+// --- MULTIPLAYER, CAMERA & DRONE MODE STATE ---
 let mode = "solo";
 let peer = null;
 let connections = {};
@@ -760,20 +909,34 @@ let state = {
 let remoteInputs = {};
 let keys = {};
 let padDirs = { up: false, down: false, left: false, right: false };
+
+// Camera Yaw, Pitch (look up at sky / down at city!) & Drone Mode
 let cameraYaw = 0;
+let cameraPitch = 0.32;
+let droneMode = false;
+let droneDist = 175;
+
 let isDragging = false;
 let lastMouseX = 0;
+let lastMouseY = 0;
 let pendingJump = false;
 let pendingDash = false;
 let pendingEmote = 0;
 let animationId = null;
+
+function toggleDroneMode() {
+  droneMode = !droneMode;
+  droneBtn.textContent = droneMode ? "🏃 Player View" : "🛸 Drone";
+  droneBtn.style.background = droneMode ? "#ff2a85" : "#232b52";
+}
+droneBtn.addEventListener("click", toggleDroneMode);
 
 function pushFeed(text) {
   state.feed.unshift(text);
   if (state.feed.length > 5) state.feed.pop();
 }
 
-// --- INPUTS ---
+// --- INPUTS (KEYBOARD + VERTICAL/HORIZONTAL DRAG + SCROLL ZOOM) ---
 window.addEventListener("keydown", (e) => {
   keys[e.code] = true;
   if (e.code === "Space") pendingJump = true;
@@ -781,6 +944,7 @@ window.addEventListener("keydown", (e) => {
   if (e.code === "Digit1") pendingEmote = 1;
   if (e.code === "Digit2") pendingEmote = 2;
   if (e.code === "Digit3") pendingEmote = 3;
+  if (e.code === "KeyC" && !gameScreen.classList.contains("hidden")) toggleDroneMode();
   if (e.code === "KeyR" && !gameScreen.classList.contains("hidden") && mode !== "client") {
     resetRound();
   }
@@ -790,14 +954,27 @@ window.addEventListener("keyup", (e) => (keys[e.code] = false));
 arenaContainer.addEventListener("pointerdown", (e) => {
   isDragging = true;
   lastMouseX = e.clientX;
+  lastMouseY = e.clientY;
 });
 window.addEventListener("pointermove", (e) => {
   if (!isDragging) return;
   const dx = e.clientX - lastMouseX;
+  const dy = e.clientY - lastMouseY;
   lastMouseX = e.clientX;
-  cameraYaw -= dx * 0.008;
+  lastMouseY = e.clientY;
+
+  cameraYaw -= dx * 0.007;
+  cameraPitch += dy * 0.006;
+  // Clamp pitch so you can look straight up at the sky (-0.75) or down at the city (+1.15)
+  cameraPitch = Math.max(-0.75, Math.min(1.15, cameraPitch));
 });
 window.addEventListener("pointerup", () => (isDragging = false));
+
+// Mouse wheel zoom in Drone Mode
+arenaContainer.addEventListener("wheel", (e) => {
+  if (!droneMode) return;
+  droneDist = Math.max(75, Math.min(340, droneDist + e.deltaY * 0.18));
+});
 
 jumpBtn.addEventListener("pointerdown", (e) => {
   e.stopPropagation();
@@ -819,8 +996,15 @@ document.querySelectorAll(".pad-btn").forEach((btn) => {
 });
 
 function getMyInput() {
-  if (keys["ArrowLeft"] || keys["KeyQ"]) cameraYaw += 0.05;
-  if (keys["ArrowRight"] || keys["KeyE"]) cameraYaw -= 0.05;
+  if (keys["ArrowLeft"] || keys["KeyQ"]) cameraYaw += 0.045;
+  if (keys["ArrowRight"] || keys["KeyE"]) cameraYaw -= 0.045;
+
+  if (droneMode) {
+    pendingJump = false;
+    pendingDash = false;
+    pendingEmote = 0;
+    return { mx: 0, mz: 0, yaw: cameraYaw, jump: false, dash: false, emote: 0 };
+  }
 
   let forward = 0;
   let strafe = 0;
@@ -1459,23 +1643,34 @@ function updateHUDHTML(playerList) {
     .join("");
 }
 
-// --- 3D RENDERING ---
+// --- 3D RENDERING (SKY, CITY TRAFFIC, FREE PITCH & DRONE MODE) ---
 function render3D() {
   const playerList = Object.values(state.players);
 
-  // Rotate Sky Rings & Starfield
   if (skyRings.length === 2) {
     skyRings[0].rotation.z += 0.003;
     skyRings[1].rotation.z -= 0.005;
   }
-  if (starField) starField.rotation.y += 0.0004;
+  if (starField) starField.rotation.y += 0.0003;
 
-  // Dynamic Red Bomb Light
+  // Animate moving neon traffic in the city far below!
+  cityTraffic.forEach((car) => {
+    if (car.alongX) {
+      car.mesh.position.x += car.speed;
+      if (car.mesh.position.x > 260) car.mesh.position.x = -260;
+      if (car.mesh.position.x < -260) car.mesh.position.x = 260;
+    } else {
+      car.mesh.position.z += car.speed;
+      if (car.mesh.position.z > 260) car.mesh.position.z = -260;
+      if (car.mesh.position.z < -260) car.mesh.position.z = 260;
+    }
+  });
+
   const holder = state.players[state.bombHolder];
   if (holder && holder.alive && bombLight) {
     bombLight.position.set(holder.x, holder.y + 4, holder.z);
     bombLight.intensity = 2.2 + Math.sin(state.frameCount * 0.35) * 1.1;
-    if (state.bombTimer < 240 && state.bombHolder === myId) {
+    if (state.bombTimer < 240 && state.bombHolder === myId && !droneMode) {
       screenShake = Math.max(screenShake, 0.22);
     }
   } else if (bombLight) {
@@ -1553,7 +1748,6 @@ function render3D() {
     const speed = Math.hypot(p.vx || 0, p.vz || 0);
     const hasBomb = state.bombHolder === p.id;
 
-    // Spawn Glowing Neon Trails when moving or holding the bomb!
     if (state.frameCount % 3 === 0 && (speed > 0.14 || hasBomb) && p.ghostTimer <= 0) {
       const trailColor = hasBomb ? 0xff1e42 : p.speedTimer > 0 ? 0x00f3ff : p.color;
       spawnTrailParticle(p.x, p.y, p.z, trailColor);
@@ -1595,7 +1789,6 @@ function render3D() {
     }
   });
 
-  // Update Glowing Trail Particles
   for (let i = trailParticles.length - 1; i >= 0; i--) {
     const tp = trailParticles[i];
     tp.life--;
@@ -1607,7 +1800,6 @@ function render3D() {
     }
   }
 
-  // Update Explosion Particles
   for (let i = explosionParticles.length - 1; i >= 0; i--) {
     const ep = explosionParticles[i];
     ep.mesh.position.x += ep.vx;
@@ -1621,32 +1813,41 @@ function render3D() {
     }
   }
 
-  // 3rd-Person Camera Follow + Screen Shake
-  let camTarget = state.players[myId];
-  if (!camTarget || !camTarget.alive) {
-    camTarget = playerList.find((p) => p.alive) || { x: 0, y: 8, z: 0 };
-  }
-
-  const camDist = 14.5;
-  const camHeight = 7.8;
-  camera.position.lerp(
-    new THREE.Vector3(
-      camTarget.x + Math.sin(cameraYaw) * camDist,
-      camTarget.y + camHeight,
-      camTarget.z + Math.cos(cameraYaw) * camDist
-    ),
-    0.14
-  );
-
-  if (screenShake > 0.01) {
-    camera.position.x += (Math.random() - 0.5) * screenShake;
-    camera.position.y += (Math.random() - 0.5) * screenShake;
-    screenShake *= 0.88;
+  // CAMERA: DRONE MODE (Far Aerial Orbit) vs. 3RD-PERSON PLAYER VIEW
+  if (droneMode) {
+    const cosP = Math.cos(cameraPitch);
+    const desired = new THREE.Vector3(
+      Math.sin(cameraYaw) * cosP * droneDist,
+      Math.sin(cameraPitch) * droneDist + 10,
+      Math.cos(cameraYaw) * cosP * droneDist
+    );
+    camera.position.lerp(desired, 0.08);
+    camera.lookAt(0, -10, 0); // Frames both the floating platform and the city below!
   } else {
-    screenShake = 0;
-  }
+    let camTarget = state.players[myId];
+    if (!camTarget || !camTarget.alive) {
+      camTarget = playerList.find((p) => p.alive) || { x: 0, y: 8, z: 0 };
+    }
 
-  camera.lookAt(camTarget.x, camTarget.y + 2.5, camTarget.z);
+    const camDist = 15.5;
+    const cosP = Math.cos(cameraPitch);
+    const desired = new THREE.Vector3(
+      camTarget.x + Math.sin(cameraYaw) * cosP * camDist,
+      camTarget.y + 3.2 + Math.sin(cameraPitch) * camDist,
+      camTarget.z + Math.cos(cameraYaw) * cosP * camDist
+    );
+    camera.position.lerp(desired, 0.14);
+
+    if (screenShake > 0.01) {
+      camera.position.x += (Math.random() - 0.5) * screenShake;
+      camera.position.y += (Math.random() - 0.5) * screenShake;
+      screenShake *= 0.88;
+    } else {
+      screenShake = 0;
+    }
+
+    camera.lookAt(camTarget.x, camTarget.y + 2.6, camTarget.z);
+  }
 
   if (state.banner) {
     bombHud.textContent = state.banner;
@@ -1682,6 +1883,9 @@ function gameLoop() {
 // --- SCREEN MANAGEMENT ---
 function enterArena() {
   mpStatus.textContent = "";
+  droneMode = false;
+  droneBtn.textContent = "🛸 Drone";
+  droneBtn.style.background = "#232b52";
   lobby.classList.add("hidden");
   gameScreen.classList.remove("hidden");
   init3DScene();
