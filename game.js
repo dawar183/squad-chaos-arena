@@ -251,36 +251,27 @@ muteBtn.addEventListener("click", () => {
   muteBtn.style.background = isMuted ? "#d91b6b" : "#00a8b5";
 });
 
-// --- 3D PARKOUR MAP DEFINITION (LARGE 110x110 OPEN ARENA) ---
+// --- 3D PARKOUR MAP DEFINITION ---
 const ARENA_HALF = 54;
 const COLORS = [0x00f3ff, 0xff9900, 0xa855f7, 0x22c55e, 0xfacc15, 0xff2a85];
 
-// Platforms: { x, y (bottom), z, w, h, d, color }
 const PLATFORMS = [
-  // Central Neon Tower (2 tiers)
   { x: 0, y: 0, z: 0, w: 18, h: 4, d: 18, color: 0x182252 },
   { x: 0, y: 4, z: 0, w: 10, h: 4, d: 10, color: 0x243275 },
-
-  // 4 Corner Rooftops
   { x: -32, y: 0, z: -32, w: 20, h: 6, d: 20, color: 0x1b2554 },
   { x: 32, y: 0, z: -32, w: 20, h: 6, d: 20, color: 0x1b2554 },
   { x: -32, y: 0, z: 32, w: 20, h: 6, d: 20, color: 0x1b2554 },
   { x: 32, y: 0, z: 32, w: 20, h: 6, d: 20, color: 0x1b2554 },
-
-  // Elevated Sky-Bridges connecting the rooftops
   { x: 0, y: 5.4, z: -32, w: 44, h: 0.6, d: 5, color: 0x00a8b5 },
   { x: 0, y: 5.4, z: 32, w: 44, h: 0.6, d: 5, color: 0x00a8b5 },
   { x: -32, y: 5.4, z: 0, w: 5, h: 0.6, d: 44, color: 0x00a8b5 },
   { x: 32, y: 5.4, z: 0, w: 5, h: 0.6, d: 44, color: 0x00a8b5 },
-
-  // Parkour Stepping Blocks around the Center Tower
   { x: -14, y: 0, z: 0, w: 5, h: 2.2, d: 5, color: 0x3b2d7a },
   { x: 14, y: 0, z: 0, w: 5, h: 2.2, d: 5, color: 0x3b2d7a },
   { x: 0, y: 0, z: -14, w: 5, h: 2.2, d: 5, color: 0x3b2d7a },
   { x: 0, y: 0, z: 14, w: 5, h: 2.2, d: 5, color: 0x3b2d7a },
 ];
 
-// Green Jump Pads (launch players high onto rooftops!)
 const JUMP_PADS = [
   { x: -18, y: 0, z: -32, r: 2.8, power: 0.85 },
   { x: 18, y: 0, z: 32, r: 2.8, power: 0.85 },
@@ -290,7 +281,6 @@ const JUMP_PADS = [
   { x: 0, y: 4, z: 7, r: 2.2, power: 0.72 },
 ];
 
-// Cyan Speed Boost Strips
 const SPEED_STRIPS = [
   { x: 0, z: -20, w: 12, d: 3.5 },
   { x: 0, z: 20, w: 12, d: 3.5 },
@@ -298,7 +288,6 @@ const SPEED_STRIPS = [
   { x: 20, z: 0, w: 3.5, d: 12 },
 ];
 
-// Purple Teleporter Pairs (A <-> B)
 const TELEPORTERS = [
   { x: -32, y: 6, z: -32, targetX: 32, targetY: 7, targetZ: 32, r: 2.6 },
   { x: 32, y: 6, z: 32, targetX: -32, targetY: 7, targetZ: -32, r: 2.6 },
@@ -308,7 +297,7 @@ const TELEPORTERS = [
 
 // --- THREE.JS 3D ENGINE ---
 let scene, camera, renderer;
-let playerMeshes = {}; // id -> { group, headMat, bombMesh, nameSprite }
+let playerMeshes = {};
 let laserMeshes = [];
 let explosionParticles = [];
 
@@ -327,8 +316,7 @@ function init3DScene() {
   arenaContainer.innerHTML = "";
   arenaContainer.appendChild(renderer.domElement);
 
-  // Lighting
-  scene.add(new THREE.AmbientLight(0xffffff, 0.65));
+  scene.add(new THREE.AmbientLight(0xffffff, 0.75));
   const dirLight = new THREE.DirectionalLight(0x00f3ff, 0.75);
   dirLight.position.set(30, 60, 25);
   scene.add(dirLight);
@@ -337,7 +325,6 @@ function init3DScene() {
   pinkLight.position.set(0, 25, 0);
   scene.add(pinkLight);
 
-  // Arena Floor + Neon Grid
   const floorGeo = new THREE.PlaneGeometry(ARENA_HALF * 2, ARENA_HALF * 2);
   const floorMat = new THREE.MeshStandardMaterial({ color: 0x0b0f26, roughness: 0.8 });
   const floor = new THREE.Mesh(floorGeo, floorMat);
@@ -348,7 +335,6 @@ function init3DScene() {
   grid.position.y = 0.05;
   scene.add(grid);
 
-  // Outer Glowing Arena Walls
   const wallMat = new THREE.MeshBasicMaterial({
     color: 0x00f3ff,
     transparent: true,
@@ -369,7 +355,6 @@ function init3DScene() {
     scene.add(w);
   });
 
-  // Build Platforms & Rooftops
   PLATFORMS.forEach((p) => {
     const geo = new THREE.BoxGeometry(p.w, p.h, p.d);
     const mat = new THREE.MeshStandardMaterial({ color: p.color, roughness: 0.5 });
@@ -377,13 +362,11 @@ function init3DScene() {
     mesh.position.set(p.x, p.y + p.h / 2, p.z);
     scene.add(mesh);
 
-    // Neon edge outline
     const edges = new THREE.EdgesGeometry(geo);
     const line = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: 0x00f3ff }));
     mesh.add(line);
   });
 
-  // Build Green Jump Pads
   JUMP_PADS.forEach((pad) => {
     const mesh = new THREE.Mesh(
       new THREE.CylinderGeometry(pad.r, pad.r * 1.1, 0.35, 20),
@@ -393,7 +376,6 @@ function init3DScene() {
     scene.add(mesh);
   });
 
-  // Build Cyan Speed Strips
   SPEED_STRIPS.forEach((s) => {
     const mesh = new THREE.Mesh(
       new THREE.BoxGeometry(s.w, 0.15, s.d),
@@ -403,7 +385,6 @@ function init3DScene() {
     scene.add(mesh);
   });
 
-  // Build Purple Teleporters
   TELEPORTERS.forEach((tp) => {
     const ring = new THREE.Mesh(
       new THREE.TorusGeometry(tp.r, 0.25, 10, 24),
@@ -414,7 +395,6 @@ function init3DScene() {
     scene.add(ring);
   });
 
-  // Build 2 Moving Pink Laser Gates
   laserMeshes = [];
   for (let i = 0; i < 2; i++) {
     const beam = new THREE.Mesh(
@@ -453,53 +433,137 @@ function createNameSprite(name) {
   return sprite;
 }
 
+// --- 3D HUMANOID CHARACTER WITH FRIEND'S FACE ---
 function createPlayerMesh(p) {
   const group = new THREE.Group();
 
-  // 3D Neon Body
-  const body = new THREE.Mesh(
-    new THREE.BoxGeometry(1.5, 1.8, 1.1),
-    new THREE.MeshStandardMaterial({ color: p.color })
-  );
-  body.position.y = 0.9;
-  group.add(body);
+  const shirtMat = new THREE.MeshStandardMaterial({ color: p.color, roughness: 0.45 });
+  const pantsMat = new THREE.MeshStandardMaterial({ color: 0x1e2547, roughness: 0.7 });
+  const skinMat = new THREE.MeshStandardMaterial({ color: 0xffd1b3, roughness: 0.6 });
+  const shoeMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5 });
 
-  // 3D Head with Friend's Uploaded Face!
+  // Torso (Jacket/Shirt)
+  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.4, 1.15, 14), shirtMat);
+  torso.position.y = 1.55;
+  group.add(torso);
+
+  // Waist / Hips
+  const hips = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.42, 0.25, 14), pantsMat);
+  hips.position.y = 0.92;
+  group.add(hips);
+
+  // Neck
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.2, 0.24, 10), skinMat);
+  neck.position.y = 2.2;
+  group.add(neck);
+
+  // Left & Right Legs (pivoted at the hip for running animation)
+  function makeLeg(xOffset) {
+    const pivot = new THREE.Group();
+    pivot.position.set(xOffset, 0.9, 0);
+
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.13, 0.78, 10), pantsMat);
+    leg.position.y = -0.39;
+    pivot.add(leg);
+
+    const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.18, 0.44), shoeMat);
+    shoe.position.set(0, -0.81, 0.08);
+    pivot.add(shoe);
+
+    group.add(pivot);
+    return pivot;
+  }
+  const leftLeg = makeLeg(-0.22);
+  const rightLeg = makeLeg(0.22);
+
+  // Left & Right Arms (pivoted at the shoulder)
+  function makeArm(xOffset) {
+    const pivot = new THREE.Group();
+    pivot.position.set(xOffset, 2.02, 0);
+
+    const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.12, 0.75, 10), shirtMat);
+    sleeve.position.y = -0.37;
+    pivot.add(sleeve);
+
+    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.13, 10, 10), skinMat);
+    hand.position.y = -0.78;
+    pivot.add(hand);
+
+    group.add(pivot);
+    return pivot;
+  }
+  const leftArm = makeArm(-0.62);
+  const rightArm = makeArm(0.62);
+
+  // Rounded Human Head
+  const headGroup = new THREE.Group();
+  headGroup.position.y = 2.85;
+
+  const headSphere = new THREE.Mesh(new THREE.SphereGeometry(0.62, 20, 20), skinMat);
+  headGroup.add(headSphere);
+
+  // Friend's Uploaded Face (crisp circular portrait on the front of the head!)
   const prof = profiles[p.id];
-  let headMat;
   if (prof && prof.avatarData) {
     const tex = new THREE.TextureLoader().load(prof.avatarData);
-    headMat = new THREE.MeshBasicMaterial({ map: tex });
+    const faceDisc = new THREE.Mesh(
+      new THREE.CircleGeometry(0.56, 24),
+      new THREE.MeshBasicMaterial({ map: tex })
+    );
+    faceDisc.position.set(0, 0, 0.61); // Front (+Z) of the head
+    headGroup.add(faceDisc);
+
+    // Glowing neon rim around the face
+    const rim = new THREE.Mesh(
+      new THREE.RingGeometry(0.55, 0.61, 24),
+      new THREE.MeshBasicMaterial({ color: p.color, side: THREE.DoubleSide })
+    );
+    rim.position.set(0, 0, 0.615);
+    headGroup.add(rim);
   } else {
-    headMat = new THREE.MeshStandardMaterial({ color: 0xffffff });
+    // Simple sunglasses eyes for bots / players without a photo
+    const visor = new THREE.Mesh(
+      new THREE.BoxGeometry(0.75, 0.22, 0.15),
+      new THREE.MeshBasicMaterial({ color: 0x0a0e22 })
+    );
+    visor.position.set(0, 0.08, 0.56);
+    headGroup.add(visor);
   }
-  const head = new THREE.Mesh(new THREE.BoxGeometry(1.7, 1.7, 1.7), headMat);
-  head.position.y = 2.65;
-  group.add(head);
+
+  group.add(headGroup);
 
   // Floating Nickname
   const nameSprite = createNameSprite(p.name);
-  nameSprite.position.y = 4.3;
+  nameSprite.position.y = 4.1;
   group.add(nameSprite);
 
-  // Ticking Neon Bomb above head (hidden unless they hold the bomb)
+  // Ticking Neon Bomb above head
   const bombGroup = new THREE.Group();
   const bombBall = new THREE.Mesh(
-    new THREE.SphereGeometry(0.95, 14, 14),
+    new THREE.SphereGeometry(0.88, 14, 14),
     new THREE.MeshBasicMaterial({ color: 0xff1e42 })
   );
   const spark = new THREE.Mesh(
-    new THREE.SphereGeometry(0.35, 8, 8),
+    new THREE.SphereGeometry(0.32, 8, 8),
     new THREE.MeshBasicMaterial({ color: 0xfacc15 })
   );
-  spark.position.y = 1.15;
+  spark.position.y = 1.05;
   bombGroup.add(bombBall, spark);
-  bombGroup.position.y = 5.4;
+  bombGroup.position.y = 5.2;
   bombGroup.visible = false;
   group.add(bombGroup);
 
   scene.add(group);
-  return { group, head, body, bombGroup, name: p.name, avatarData: prof ? prof.avatarData : null };
+  return {
+    group,
+    leftLeg,
+    rightLeg,
+    leftArm,
+    rightArm,
+    bombGroup,
+    name: p.name,
+    avatarData: prof ? prof.avatarData : null,
+  };
 }
 
 function spawnExplosion3D(x, y, z) {
@@ -532,7 +596,7 @@ let state = {
   players: {},
   scores: {},
   bombHolder: null,
-  bombTimer: 900, // 15 seconds at 60fps
+  bombTimer: 900,
   nextBombDelay: 0,
   frameCount: 0,
   banner: "",
@@ -553,7 +617,7 @@ let pendingJump = false;
 let pendingDash = false;
 let animationId = null;
 
-// --- INPUTS (KEYBOARD + MOUSE DRAG + MOBILE PAD) ---
+// --- INPUTS ---
 window.addEventListener("keydown", (e) => {
   keys[e.code] = true;
   if (e.code === "Space") pendingJump = true;
@@ -596,7 +660,6 @@ document.querySelectorAll(".pad-btn").forEach((btn) => {
 });
 
 function getMyInput() {
-  // Camera rotation via Arrow Left/Right or Q/E
   if (keys["ArrowLeft"] || keys["KeyQ"]) cameraYaw += 0.05;
   if (keys["ArrowRight"] || keys["KeyE"]) cameraYaw -= 0.05;
 
@@ -607,7 +670,6 @@ function getMyInput() {
   if (keys["KeyD"] || padDirs.right) strafe += 1;
   if (keys["KeyA"] || padDirs.left) strafe -= 1;
 
-  // Convert local movement to 3D world direction based on camera angle
   const sin = Math.sin(cameraYaw);
   const cos = Math.cos(cameraYaw);
   let mx = -sin * forward + cos * strafe;
@@ -771,7 +833,7 @@ restartBtn.addEventListener("click", () => {
   if (mode !== "client") resetRound();
 });
 
-// --- 3D PARKOUR PHYSICS & BOMB TAG LOGIC (HOST / SOLO) ---
+// --- 3D PARKOUR PHYSICS & BOMB TAG LOGIC ---
 function addPlayerToArena(id, name, isBot = false) {
   const count = Object.keys(state.players).length;
   const angle = (count * Math.PI * 2) / 6;
@@ -806,7 +868,7 @@ function assignRandomBomb() {
   }
   const pick = alive[Math.floor(Math.random() * alive.length)];
   state.bombHolder = pick.id;
-  state.bombTimer = 900; // 15 seconds
+  state.bombTimer = 900;
 }
 
 function resetRound() {
@@ -864,28 +926,23 @@ function updateHostPhysics() {
   state.frameCount++;
   const playerList = Object.values(state.players);
 
-  // Move the 2 Laser Gates back and forth
   state.lasers[0].x = Math.sin(state.frameCount * 0.03) * 26;
   state.lasers[1].x = -Math.sin(state.frameCount * 0.03) * 26;
 
-  // Apply Host input
   applyPlayerInput(state.players[myId], getMyInput());
 
-  // Apply Friends' inputs
   Object.entries(remoteInputs).forEach(([pid, inp]) => {
     applyPlayerInput(state.players[pid], inp);
     inp.jump = false;
     inp.dash = false;
   });
 
-  // Update AI Bots (Solo Mode)
   const holder = state.players[state.bombHolder];
   playerList.forEach((bot) => {
     if (!bot.isBot || !bot.alive) return;
     let tx = 0, tz = 0;
 
     if (state.bombHolder === bot.id) {
-      // Bot has bomb -> chase nearest alive player!
       let bestDist = 9999;
       playerList.forEach((other) => {
         if (other.id === bot.id || !other.alive) return;
@@ -897,7 +954,6 @@ function updateHostPhysics() {
         }
       });
     } else if (holder && holder.alive) {
-      // Run away from the bomb holder!
       tx = bot.x - holder.x;
       tz = bot.z - holder.z;
       if (Math.hypot(bot.x, bot.z) > 40) {
@@ -915,13 +971,12 @@ function updateHostPhysics() {
     });
   });
 
-  // Integrate Movement, Gravity, Platforms, Jump Pads, Speed Strips, Teleporters & Lasers
   playerList.forEach((p) => {
     if (!p.alive) return;
 
     p.vx *= 0.84;
     p.vz *= 0.84;
-    p.vy -= 0.026; // Gravity
+    p.vy -= 0.026;
 
     const prevY = p.y;
     p.x += p.vx;
@@ -933,33 +988,28 @@ function updateHostPhysics() {
     if (p.speedTimer > 0) p.speedTimer--;
     if (p.tpCooldown > 0) p.tpCooldown--;
 
-    // Keep inside outer neon walls
     p.x = Math.max(-ARENA_HALF + 1.5, Math.min(ARENA_HALF - 1.5, p.x));
     p.z = Math.max(-ARENA_HALF + 1.5, Math.min(ARENA_HALF - 1.5, p.z));
 
     p.grounded = false;
 
-    // Ground floor collision
     if (p.y <= 0) {
       p.y = 0;
       p.vy = 0;
       p.grounded = true;
     }
 
-    // Platform / Rooftop collisions
     for (const plat of PLATFORMS) {
       const halfW = plat.w / 2 + 0.7;
       const halfD = plat.d / 2 + 0.7;
       const topY = plat.y + plat.h;
 
       if (Math.abs(p.x - plat.x) < halfW && Math.abs(p.z - plat.z) < halfD) {
-        // Landing on top of rooftop/bridge
         if (prevY >= topY - 0.6 && p.y <= topY && p.vy <= 0) {
           p.y = topY;
           p.vy = 0;
           p.grounded = true;
         } else if (p.y < topY - 0.4 && p.y + 3.2 > plat.y) {
-          // Push out of side walls
           const dx = p.x - plat.x;
           const dz = p.z - plat.z;
           const penX = halfW - Math.abs(dx);
@@ -975,7 +1025,6 @@ function updateHostPhysics() {
       }
     }
 
-    // Jump Pads
     for (const pad of JUMP_PADS) {
       if (Math.hypot(p.x - pad.x, p.z - pad.z) < pad.r && Math.abs(p.y - pad.y) < 1.2) {
         p.vy = pad.power;
@@ -984,28 +1033,25 @@ function updateHostPhysics() {
       }
     }
 
-    // Speed Boost Strips
     for (const s of SPEED_STRIPS) {
       if (p.y < 1 && Math.abs(p.x - s.x) < s.w / 2 && Math.abs(p.z - s.z) < s.d / 2) {
         p.speedTimer = 90;
       }
     }
 
-    // Teleporters
     if (p.tpCooldown <= 0) {
       for (const tp of TELEPORTERS) {
         if (Math.hypot(p.x - tp.x, p.z - tp.z) < tp.r && Math.abs(p.y - tp.y) < 1.5) {
           p.x = tp.targetX;
           p.y = tp.targetY;
           p.z = tp.targetZ;
-          p.tpCooldown = 120; // 2s cooldown
+          p.tpCooldown = 120;
           triggerSFX("teleport");
           break;
         }
       }
     }
 
-    // Moving Pink Laser Gates
     state.lasers.forEach((l) => {
       if (Math.abs(p.x - l.x) < 11.5 && Math.abs(p.z - l.z) < 1.3 && Math.abs(p.y - l.y) < 1.8) {
         p.vz += p.z > l.z ? 0.9 : -0.9;
@@ -1015,7 +1061,7 @@ function updateHostPhysics() {
     });
   });
 
-  // Player-to-Player Shoving & Bomb Passing!
+  // Shoving & Bomb Passing
   for (let i = 0; i < playerList.length; i++) {
     for (let j = i + 1; j < playerList.length; j++) {
       const a = playerList[i];
@@ -1037,7 +1083,6 @@ function updateHostPhysics() {
         a.vx -= nx * push;
         a.vz -= nz * push;
 
-        // Pass the Bomb!
         if (state.bombHolder === a.id && a.passCooldown <= 0) {
           state.bombHolder = b.id;
           b.passCooldown = 50;
@@ -1067,7 +1112,7 @@ function updateHostPhysics() {
         }
       }
       state.bombHolder = null;
-      state.nextBombDelay = 100; // 1.6s pause before next bomb
+      state.nextBombDelay = 100;
     }
   } else if (state.nextBombDelay > 0 && !state.roundOver) {
     state.nextBombDelay--;
@@ -1090,7 +1135,7 @@ function updateHostPhysics() {
   }
 }
 
-// --- 3D RENDERING & HUD SYNC ---
+// --- 3D RENDERING, RUNNING ANIMATION & HUD ---
 function updateScoreboardHTML(playerList) {
   const sorted = [...playerList].sort(
     (a, b) => (state.scores[b.id] || 0) - (state.scores[a.id] || 0)
@@ -1110,13 +1155,11 @@ function updateScoreboardHTML(playerList) {
 function render3D() {
   const playerList = Object.values(state.players);
 
-  // Sync moving lasers
   if (state.lasers && laserMeshes.length === 2) {
     laserMeshes[0].position.set(state.lasers[0].x, state.lasers[0].y, state.lasers[0].z);
     laserMeshes[1].position.set(state.lasers[1].x, state.lasers[1].y, state.lasers[1].z);
   }
 
-  // Sync 3D Player Meshes
   const activeIds = new Set(Object.keys(state.players));
   Object.keys(playerMeshes).forEach((pid) => {
     if (!activeIds.has(pid)) {
@@ -1141,6 +1184,29 @@ function render3D() {
     pm.group.position.set(p.x, p.y, p.z);
     pm.group.rotation.y = p.yaw;
 
+    // Animate humanoid arms & legs based on running / jumping!
+    const speed = Math.hypot(p.vx || 0, p.vz || 0);
+    if (!p.grounded) {
+      // Jumping pose
+      pm.leftArm.rotation.x = -2.3;
+      pm.rightArm.rotation.x = -2.3;
+      pm.leftLeg.rotation.x = 0.45;
+      pm.rightLeg.rotation.x = -0.35;
+    } else if (speed > 0.05) {
+      // Running swing
+      const swing = Math.sin(state.frameCount * 0.38) * Math.min(1, speed * 3.5) * 0.85;
+      pm.leftLeg.rotation.x = swing;
+      pm.rightLeg.rotation.x = -swing;
+      pm.leftArm.rotation.x = -swing * 0.9;
+      pm.rightArm.rotation.x = swing * 0.9;
+    } else {
+      // Idle stance
+      pm.leftLeg.rotation.x = 0;
+      pm.rightLeg.rotation.x = 0;
+      pm.leftArm.rotation.x = 0;
+      pm.rightArm.rotation.x = 0;
+    }
+
     const hasBomb = state.bombHolder === p.id;
     pm.bombGroup.visible = hasBomb;
     if (hasBomb) {
@@ -1149,7 +1215,6 @@ function render3D() {
     }
   });
 
-  // Update Explosion Particles
   for (let i = explosionParticles.length - 1; i >= 0; i--) {
     const ep = explosionParticles[i];
     ep.mesh.position.x += ep.vx;
@@ -1163,7 +1228,6 @@ function render3D() {
     }
   }
 
-  // 3rd-Person Camera Follow (tracks you, or spectates an alive friend if you exploded!)
   let camTarget = state.players[myId];
   if (!camTarget || !camTarget.alive) {
     camTarget = playerList.find((p) => p.alive) || { x: 0, y: 6, z: 0 };
@@ -1178,7 +1242,6 @@ function render3D() {
   camera.position.lerp(new THREE.Vector3(desiredX, desiredY, desiredZ), 0.14);
   camera.lookAt(camTarget.x, camTarget.y + 2.5, camTarget.z);
 
-  // Update Bomb Banner HUD
   if (state.banner) {
     bombHud.textContent = state.banner;
   } else if (playerList.length < 2) {
