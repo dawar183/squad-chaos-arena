@@ -3,31 +3,29 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Squad Chaos Arena</title>
+  <title>Squad Chaos 3D: Bomb Tag</title>
   <link rel="stylesheet" href="style.css" />
-  <!-- Free PeerJS Library for Live Multiplayer & Voice Chat -->
+  <!-- PeerJS for Live Multiplayer & Voice Chat -->
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <!-- Three.js for 3D World & 3rd-Person Camera -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 </head>
 <body>
 
   <!-- LOBBY SCREEN -->
   <div id="lobby" class="card">
-    <h1 class="neon-title">SQUAD CHAOS</h1>
-    <p class="subtitle">Neon Cyber Ring</p>
+    <h1 class="neon-title">BOMB TAG 3D</h1>
+    <p class="subtitle">Neon Parkour Arena</p>
 
-    <!-- Avatar Preview -->
     <div class="avatar-preview-wrap">
       <canvas id="avatarPreview" width="110" height="110"></canvas>
     </div>
 
-    <!-- Nickname -->
     <input type="text" id="nicknameInput" placeholder="Enter your nickname..." maxlength="12" />
 
-    <!-- Face Upload -->
     <label class="btn btn-cyan" for="faceUpload">📷 Upload Your Face</label>
     <input type="file" id="faceUpload" accept="image/*" hidden />
 
-    <!-- Voice Recorder -->
     <div class="voice-box">
       <button id="recordBtn" class="btn btn-pink">🎙️ Record Out Sound (2s)</button>
       <div class="voice-controls">
@@ -41,7 +39,6 @@
       <p id="recordStatus" class="status-text">No sound recorded yet</p>
     </div>
 
-    <!-- MULTIPLAYER CONTROLS -->
     <div class="mp-box">
       <button id="createRoomBtn" class="btn btn-start">🌐 Create Multiplayer Room</button>
       <div class="join-row">
@@ -51,27 +48,46 @@
       <p id="mpStatus" class="status-text"></p>
     </div>
 
-    <!-- Solo Practice -->
     <button id="soloBtn" class="btn btn-small">🤖 Solo Practice vs Bots</button>
   </div>
 
-  <!-- GAME ARENA SCREEN -->
+  <!-- 3D GAME SCREEN -->
   <div id="gameScreen" class="hidden">
+    <!-- Top Control Bar -->
     <div id="hud">
       <span id="roomBadge" class="badge hidden">CODE: ----</span>
-      <span class="desktop-hint">Move: <b>WASD / Arrows</b> | Shove: <b>SPACE</b></span>
+      <span class="desktop-hint"><b>WASD</b> Move | <b>Drag/←→</b> Look | <b>SPACE</b> Jump | <b>SHIFT</b> Shove</span>
       <button id="muteBtn" class="btn btn-small hidden">🎤 Mic On</button>
       <button id="restartBtn" class="btn btn-small hidden">🔄 New Round</button>
       <button id="backBtn" class="btn btn-small">⬅ Lobby</button>
     </div>
 
-    <!-- Mobile Shove Button -->
-    <button id="shoveBtn" class="shove-btn">💥 SHOVE!</button>
+    <!-- Center Bomb Countdown & Winner Banner -->
+    <div id="bombHud">💣 Loading...</div>
+
+    <!-- Top-Right Live Scoreboard -->
+    <div id="scoreboard"></div>
+
+    <!-- Mobile / Touch Controls -->
+    <div id="mobilePad">
+      <button class="pad-btn" data-dir="up">▲</button>
+      <div class="pad-row">
+        <button class="pad-btn" data-dir="left">◀</button>
+        <button class="pad-btn" data-dir="down">▼</button>
+        <button class="pad-btn" data-dir="right">▶</button>
+      </div>
+    </div>
+
+    <div id="actionBtns">
+      <button id="jumpBtn" class="circle-btn jump-btn">⬆️ JUMP</button>
+      <button id="shoveBtn" class="circle-btn shove-btn">💥 SHOVE</button>
+    </div>
 
     <!-- Hidden container for friends' live voice streams -->
     <div id="audioContainer" class="hidden"></div>
 
-    <canvas id="arenaCanvas"></canvas>
+    <!-- 3D WebGL Arena mounts here -->
+    <div id="arenaContainer"></div>
   </div>
 
   <script src="game.js"></script>
